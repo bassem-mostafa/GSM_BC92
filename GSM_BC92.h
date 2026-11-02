@@ -122,43 +122,85 @@ extern "C"
         uint32_t Second; ///< Second
     } GSM_BC92_Timestamp_t;
 
-    // TODO Add Doxygen Documentation
+    typedef void GSM_BC92_CallbackContext_t;
 
-    typedef struct GSM_BC92_Instance GSM_BC92_Instance_t;
+    typedef void ( GSM_BC92_CallbackOnComplete_t )( GSM_BC92_t BC92x, GSM_BC92_Status_t Status, GSM_BC92_CallbackContext_t * Context );
 
-    typedef void ( *GSM_BC92_Callback_OnComplete_t )( GSM_BC92_Instance_t * Instance, GSM_BC92_Status_t Status );
+    typedef void ( GSM_BC92_CallbackOnTime_t )( GSM_BC92_t BC92x, GSM_BC92_Timestamp_t Timestamp, GSM_BC92_CallbackContext_t * Context );
 
-    typedef void ( *GSM_BC92_Callback_OnTime_t )( GSM_BC92_Instance_t * Instance, GSM_BC92_Timestamp_t Timestamp );
+    typedef void ( GSM_BC92_CallbackOnRSSI_t )( GSM_BC92_t BC92x, GSM_BC92_RSSI_t RSSI, GSM_BC92_CallbackContext_t * Context );
 
-    typedef void ( *GSM_BC92_Callback_OnRSSI_t )( GSM_BC92_Instance_t * Instance, GSM_BC92_RSSI_t RSSI );
+    typedef void ( GSM_BC92_CallbackOnVoltage_t )( GSM_BC92_t BC92x, GSM_BC92_Voltage_t Voltage, GSM_BC92_CallbackContext_t * Context );
 
-    typedef void ( *GSM_BC92_Callback_OnVoltage_t )( GSM_BC92_Instance_t * Instance, GSM_BC92_Voltage_t Voltage );
+    typedef void ( GSM_BC92_CallbackOnSocketOpen_t )( GSM_BC92_t BC92x, GSM_BC92_CallbackContext_t * Context );
 
-    typedef void ( *GSM_BC92_Callback_OnSocketOpen_t )( GSM_BC92_Instance_t * Instance );
+    typedef void ( GSM_BC92_CallbackOnSocketClose_t )( GSM_BC92_t BC92x, GSM_BC92_CallbackContext_t * Context );
 
-    typedef void ( *GSM_BC92_Callback_OnSocketClose_t )( GSM_BC92_Instance_t * Instance );
-
-    typedef struct GSM_BC92_InstanceContext GSM_BC92_InstanceContext_t;
-
-    typedef struct GSM_BC92_Instance
+    /**
+     *  @brief GSM BC92 On Complete Configuration
+     *
+     *  @struct TDC_OnComplete_t
+     */
+    typedef struct GSM_BC92_OnComplete
     {
-        UART_t UARTx;
+        GSM_BC92_CallbackOnComplete_t * Callback;
+        GSM_BC92_CallbackContext_t * Context;
+    } GSM_BC92_OnComplete_t;
 
-        GPIO_t PowerKey;
-        GPIO_t Reset;
-        GPIO_t Interrupt;
-        GPIO_t Indication;
+    /**
+     *  @brief GSM BC92 On Time Configuration
+     *
+     *  @struct TDC_OnTime_t
+     */
+    typedef struct GSM_BC92_OnTime
+    {
+        GSM_BC92_CallbackOnTime_t * Callback;
+        GSM_BC92_CallbackContext_t * Context;
+    } GSM_BC92_OnTime_t;
 
-        GSM_BC92_Callback_OnComplete_t OnComplete;
-        GSM_BC92_Callback_OnTime_t OnTime;
-        GSM_BC92_Callback_OnVoltage_t OnVoltage;
-        GSM_BC92_Callback_OnRSSI_t OnRSSI;
-        GSM_BC92_Callback_OnSocketOpen_t OnSocketOpen;
-        GSM_BC92_Callback_OnSocketClose_t OnSocketClose;
+    /**
+     *  @brief GSM BC92 On RSSI Configuration
+     *
+     *  @struct TDC_OnRSSI_t
+     */
+    typedef struct GSM_BC92_OnRSSI
+    {
+        GSM_BC92_CallbackOnRSSI_t * Callback;
+        GSM_BC92_CallbackContext_t * Context;
+    } GSM_BC92_OnRSSI_t;
 
-        // Managed Internally
-        GSM_BC92_InstanceContext_t * Context;
-    } GSM_BC92_Instance_t;
+    /**
+     *  @brief GSM BC92 On Voltage Configuration
+     *
+     *  @struct TDC_OnVoltage_t
+     */
+    typedef struct GSM_BC92_OnVoltage
+    {
+        GSM_BC92_CallbackOnVoltage_t * Callback;
+        GSM_BC92_CallbackContext_t * Context;
+    } GSM_BC92_OnVoltage_t;
+
+    /**
+     *  @brief GSM BC92 On Socket Open Configuration
+     *
+     *  @struct TDC_OnSocketOpen_t
+     */
+    typedef struct GSM_BC92_OnSocketOpen
+    {
+        GSM_BC92_CallbackOnSocketOpen_t * Callback;
+        GSM_BC92_CallbackContext_t * Context;
+    } GSM_BC92_OnSocketOpen_t;
+
+    /**
+     *  @brief GSM BC92 On Socket Close Configuration
+     *
+     *  @struct TDC_OnSocketClose_t
+     */
+    typedef struct GSM_BC92_OnSocketClose
+    {
+        GSM_BC92_CallbackOnSocketClose_t * Callback;
+        GSM_BC92_CallbackContext_t * Context;
+    } GSM_BC92_OnSocketClose_t;
 
     typedef enum GSM_BC92_Argument_Set_Command_Echo_Mode
     {
@@ -329,99 +371,133 @@ extern "C"
 
     typedef uint32_t GSM_BC92_Socket_Port_t;
 
+    /**
+     *  @brief GSM BC92 Interface
+     *
+     *  @struct GSM_BC92_Interface_t
+     */
+    typedef struct GSM_BC92_Interface
+    {
+        UART_t UARTx; ///<
+
+        GPIO_t PowerEnable; ///<
+        GPIO_t PowerGood;   ///<
+        GPIO_t PowerKey;    ///<
+        GPIO_t Reset;       ///<
+        GPIO_t Interrupt;   ///<
+        GPIO_t Indication;  ///<
+    } GSM_BC92_Interface_t;
+
     // #############################################################################
     // #### Public Method(s) #######################################################
     // #############################################################################
 
-    GSM_BC92_Status_t GSM_BC92_Initialize( GSM_BC92_Instance_t * Instance );
-    GSM_BC92_Status_t GSM_BC92_Cycle( GSM_BC92_Instance_t * Instance );
-    GSM_BC92_Status_t GSM_BC92_DeInitialize( GSM_BC92_Instance_t * Instance );
+    /**
+     *  @brief Binds Instance of GSM BC92 to interface
+     *
+     *  @param[in] BC92x     Instance
+     *  @param[in] Interface Connection Interface
+     *
+     *  @return GSM_BC92_Status_t
+     */
+    GSM_BC92_Status_t GSM_BC92_Bind( GSM_BC92_t BC92x, GSM_BC92_Interface_t Interface );
+
+    GSM_BC92_Status_t GSM_BC92_Initialize( GSM_BC92_t BC92x );
+    GSM_BC92_Status_t GSM_BC92_Cycle( GSM_BC92_t BC92x );
+    GSM_BC92_Status_t GSM_BC92_DeInitialize( GSM_BC92_t BC92x );
+
+    GSM_BC92_Status_t GSM_BC92_SetOnComplete( GSM_BC92_t BC92x, GSM_BC92_OnComplete_t OnComplete );
+    GSM_BC92_Status_t GSM_BC92_SetOnTime( GSM_BC92_t BC92x, GSM_BC92_OnTime_t OnTime );
+    GSM_BC92_Status_t GSM_BC92_SetOnRSSI( GSM_BC92_t BC92x, GSM_BC92_OnRSSI_t OnRSSI );
+    GSM_BC92_Status_t GSM_BC92_SetOnVoltage( GSM_BC92_t BC92x, GSM_BC92_OnVoltage_t OnVoltage );
+    GSM_BC92_Status_t GSM_BC92_SetOnSocketOpen( GSM_BC92_t BC92x, GSM_BC92_OnSocketOpen_t OnSocketOpen );
+    GSM_BC92_Status_t GSM_BC92_SetOnSocketClose( GSM_BC92_t BC92x, GSM_BC92_OnSocketClose_t OnSocketClose );
 
     // Basic Operations
-    GSM_BC92_Status_t GSM_BC92_Power_Off( GSM_BC92_Instance_t * Instance );
-    GSM_BC92_Status_t GSM_BC92_Power_On( GSM_BC92_Instance_t * Instance );
+    GSM_BC92_Status_t GSM_BC92_Power_Off( GSM_BC92_t BC92x );
+    GSM_BC92_Status_t GSM_BC92_Power_On( GSM_BC92_t BC92x );
 
     // General Commands
-    GSM_BC92_Status_t GSM_BC92_Ping( GSM_BC92_Instance_t * Instance );
-    GSM_BC92_Status_t GSM_BC92_Display_Product_Identification_Information( GSM_BC92_Instance_t * Instance );
-    GSM_BC92_Status_t GSM_BC92_Set_Command_Echo_Mode( GSM_BC92_Instance_t * Instance, GSM_BC92_Argument_Set_Command_Echo_Mode_t GSM_BC92_Argument_Set_Command_Echo_Mode );
-    GSM_BC92_Status_t GSM_BC92_Store_Current_Parameters_To_User_Defined_Profile( GSM_BC92_Instance_t * Instance, GSM_BC92_Argument_Store_Current_Parameters_To_User_Defined_Profile_t GSM_BC92_Argument_Store_Current_Parameters_To_User_Defined_Profile );
-    GSM_BC92_Status_t GSM_BC92_Set_All_Parameters_To_Manufacturer_Defaults( GSM_BC92_Instance_t * Instance, GSM_BC92_Argument_Set_All_Parameters_To_Manufacturer_Profile_Defaults_t GSM_BC92_Argument_Set_All_Parameters_To_Manufacturer_Profile_Defaults );
-    GSM_BC92_Status_t GSM_BC92_Request_Manufacturer_Identification( GSM_BC92_Instance_t * Instance );
-    GSM_BC92_Status_t GSM_BC92_Request_Model_Identification( GSM_BC92_Instance_t * Instance );
-    GSM_BC92_Status_t GSM_BC92_Request_Manufacturer_Revision( GSM_BC92_Instance_t * Instance );
-    GSM_BC92_Status_t GSM_BC92_Request_Product_Serial_Number( GSM_BC92_Instance_t * Instance, GSM_BC92_Argument_Request_Product_Serial_Number_t GSM_BC92_Argument_Request_Product_Serial_Number );
-    GSM_BC92_Status_t GSM_BC92_Report_Mobile_Termination_Error( GSM_BC92_Instance_t * Instance, GSM_BC92_Argument_Report_Mobile_Termination_Error_t GSM_BC92_Argument_Report_Mobile_Termination_Error );
-    GSM_BC92_Status_t GSM_BC92_Extended_Error_Report( GSM_BC92_Instance_t * Instance );
+    GSM_BC92_Status_t GSM_BC92_Ping( GSM_BC92_t BC92x );
+    GSM_BC92_Status_t GSM_BC92_Display_Product_Identification_Information( GSM_BC92_t BC92x );
+    GSM_BC92_Status_t GSM_BC92_Set_Command_Echo_Mode( GSM_BC92_t BC92x, GSM_BC92_Argument_Set_Command_Echo_Mode_t GSM_BC92_Argument_Set_Command_Echo_Mode );
+    GSM_BC92_Status_t GSM_BC92_Store_Current_Parameters_To_User_Defined_Profile( GSM_BC92_t BC92x, GSM_BC92_Argument_Store_Current_Parameters_To_User_Defined_Profile_t GSM_BC92_Argument_Store_Current_Parameters_To_User_Defined_Profile );
+    GSM_BC92_Status_t GSM_BC92_Set_All_Parameters_To_Manufacturer_Defaults( GSM_BC92_t BC92x, GSM_BC92_Argument_Set_All_Parameters_To_Manufacturer_Profile_Defaults_t GSM_BC92_Argument_Set_All_Parameters_To_Manufacturer_Profile_Defaults );
+    GSM_BC92_Status_t GSM_BC92_Request_Manufacturer_Identification( GSM_BC92_t BC92x );
+    GSM_BC92_Status_t GSM_BC92_Request_Model_Identification( GSM_BC92_t BC92x );
+    GSM_BC92_Status_t GSM_BC92_Request_Manufacturer_Revision( GSM_BC92_t BC92x );
+    GSM_BC92_Status_t GSM_BC92_Request_Product_Serial_Number( GSM_BC92_t BC92x, GSM_BC92_Argument_Request_Product_Serial_Number_t GSM_BC92_Argument_Request_Product_Serial_Number );
+    GSM_BC92_Status_t GSM_BC92_Report_Mobile_Termination_Error( GSM_BC92_t BC92x, GSM_BC92_Argument_Report_Mobile_Termination_Error_t GSM_BC92_Argument_Report_Mobile_Termination_Error );
+    GSM_BC92_Status_t GSM_BC92_Extended_Error_Report( GSM_BC92_t BC92x );
 
     // Serial Interface Control Commands
-    GSM_BC92_Status_t GSM_BC92_Set_TE_TA_Fixed_Local_Rate( GSM_BC92_Instance_t * Instance, GSM_BC92_Argument_Set_TE_TA_Fixed_Local_Rate_t GSM_BC92_Argument_Set_TE_TA_Fixed_Local_Rate );
-    GSM_BC92_Status_t GSM_BC92_Set_TE_TA_Control_Character_Framing( GSM_BC92_Instance_t * Instance, GSM_BC92_Argument_Set_TE_TA_Control_Character_Framing_t GSM_BC92_Argument_Set_TE_TA_Control_Character_Framing );
-    GSM_BC92_Status_t GSM_BC92_Set_TE_TA_Local_Data_Flow_Control( GSM_BC92_Instance_t * Instance, GSM_BC92_Argument_Set_TE_TA_Local_Data_Flow_Control_t GSM_BC92_Argument_Set_TE_TA_Local_Data_Flow_Control );
+    GSM_BC92_Status_t GSM_BC92_Set_TE_TA_Fixed_Local_Rate( GSM_BC92_t BC92x, GSM_BC92_Argument_Set_TE_TA_Fixed_Local_Rate_t GSM_BC92_Argument_Set_TE_TA_Fixed_Local_Rate );
+    GSM_BC92_Status_t GSM_BC92_Set_TE_TA_Control_Character_Framing( GSM_BC92_t BC92x, GSM_BC92_Argument_Set_TE_TA_Control_Character_Framing_t GSM_BC92_Argument_Set_TE_TA_Control_Character_Framing );
+    GSM_BC92_Status_t GSM_BC92_Set_TE_TA_Local_Data_Flow_Control( GSM_BC92_t BC92x, GSM_BC92_Argument_Set_TE_TA_Local_Data_Flow_Control_t GSM_BC92_Argument_Set_TE_TA_Local_Data_Flow_Control );
 
     // (U)SIM Card Related Commands
-    GSM_BC92_Status_t GSM_BC92_Enter_PIN( GSM_BC92_Instance_t * Instance, GSM_BC92_Argument_Enter_PIN_t GSM_BC92_Argument_Enter_PIN );
-    GSM_BC92_Status_t GSM_BC92_Request_International_Mobile_Subscriber_Identity( GSM_BC92_Instance_t * Instance );
-    GSM_BC92_Status_t GSM_BC92_USIM_Card_Identification( GSM_BC92_Instance_t * Instance );
+    GSM_BC92_Status_t GSM_BC92_Enter_PIN( GSM_BC92_t BC92x, GSM_BC92_Argument_Enter_PIN_t GSM_BC92_Argument_Enter_PIN );
+    GSM_BC92_Status_t GSM_BC92_Request_International_Mobile_Subscriber_Identity( GSM_BC92_t BC92x );
+    GSM_BC92_Status_t GSM_BC92_USIM_Card_Identification( GSM_BC92_t BC92x );
 
     // Network service commands
-    GSM_BC92_Status_t GSM_BC92_Signal_Quality_Report( GSM_BC92_Instance_t * Instance );
-    // GSM_BC92_Status_t GSM_BC92_Get_Cell_Information( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_Extended_Signal_Quality( GSM_BC92_Instance_t *Instance );
-    GSM_BC92_Status_t GSM_BC92_GSM_Network_Registration_Status( GSM_BC92_Instance_t * Instance, GSM_BC92_Argument_GSM_Network_Registration_Status_t GSM_BC92_Argument_GSM_Network_Registration_Status );
-    GSM_BC92_Status_t GSM_BC92_GPRS_Network_Registration_Status( GSM_BC92_Instance_t * Instance, GSM_BC92_Argument_GPRS_Network_Registration_Status_t GSM_BC92_Argument_GPRS_Network_Registration_Status );
-    // GSM_BC92_Status_t GSM_BC92_EPS_Network_Registration_Status( GSM_BC92_Instance_t *Instance );
-    GSM_BC92_Status_t GSM_BC92_PS_Attach_or_Detach( GSM_BC92_Instance_t * Instance, GSM_BC92_Argument_PacketSwitched_t GSM_BC92_Argument_PacketSwitched );
-    GSM_BC92_Status_t GSM_BC92_Set_Default_PSD_Connection_Settings( GSM_BC92_Instance_t * Instance );
-    GSM_BC92_Status_t GSM_BC92_Define_A_PDP_Context( GSM_BC92_Instance_t * Instance, GSM_BC92_Argument_PDP_Context_t GSM_BC92_Argument_PDP_Context );
-    GSM_BC92_Status_t GSM_BC92_PDP_Context_Activation_or_Deactivation( GSM_BC92_Instance_t * Instance, GSM_BC92_Argument_PDP_Context_State_t State );
-    GSM_BC92_Status_t GSM_BC92_Show_PDP_Addresses( GSM_BC92_Instance_t * Instance, GSM_BC92_Argument_PDP_Context_t GSM_BC92_Argument_PDP_Context );
-    // GSM_BC92_Status_t GSM_BC92_Define_A_TCP_IP_Context( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_Signaling_Connection_Status( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_Operator_Selection( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_Power_Saving_Mode_Setting( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_eDRX_Setting( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_eDRX_Read_Dynamic_Parameters( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_Get_and_Set_Mobile_Operation_Band( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_Lock_NB_IoT_Frequency( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_Engineering_Mode( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_Enable_Disable_NB_IoT_Related_Event_Report( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_Clear_Stored_NB_IoT_GSM_EARFCN_List( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_Extended_Configuration_Setting( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_CloT_Optimization_Configuration( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_Time_Zone_Reporting( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_Query_APN_Rate_Control( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_Set_Scrambling_Algorithm( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_Configure_Networking_Mode( GSM_BC92_Instance_t *Instance );
+    GSM_BC92_Status_t GSM_BC92_Signal_Quality_Report( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_Get_Cell_Information( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_Extended_Signal_Quality( GSM_BC92_t BC92x );
+    GSM_BC92_Status_t GSM_BC92_GSM_Network_Registration_Status( GSM_BC92_t BC92x, GSM_BC92_Argument_GSM_Network_Registration_Status_t GSM_BC92_Argument_GSM_Network_Registration_Status );
+    GSM_BC92_Status_t GSM_BC92_GPRS_Network_Registration_Status( GSM_BC92_t BC92x, GSM_BC92_Argument_GPRS_Network_Registration_Status_t GSM_BC92_Argument_GPRS_Network_Registration_Status );
+    // GSM_BC92_Status_t GSM_BC92_EPS_Network_Registration_Status( GSM_BC92_t BC92x );
+    GSM_BC92_Status_t GSM_BC92_PS_Attach_or_Detach( GSM_BC92_t BC92x, GSM_BC92_Argument_PacketSwitched_t GSM_BC92_Argument_PacketSwitched );
+    GSM_BC92_Status_t GSM_BC92_Set_Default_PSD_Connection_Settings( GSM_BC92_t BC92x );
+    GSM_BC92_Status_t GSM_BC92_Define_A_PDP_Context( GSM_BC92_t BC92x, GSM_BC92_Argument_PDP_Context_t GSM_BC92_Argument_PDP_Context );
+    GSM_BC92_Status_t GSM_BC92_PDP_Context_Activation_or_Deactivation( GSM_BC92_t BC92x, GSM_BC92_Argument_PDP_Context_State_t State );
+    GSM_BC92_Status_t GSM_BC92_Show_PDP_Addresses( GSM_BC92_t BC92x, GSM_BC92_Argument_PDP_Context_t GSM_BC92_Argument_PDP_Context );
+    // GSM_BC92_Status_t GSM_BC92_Define_A_TCP_IP_Context( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_Signaling_Connection_Status( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_Operator_Selection( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_Power_Saving_Mode_Setting( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_eDRX_Setting( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_eDRX_Read_Dynamic_Parameters( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_Get_and_Set_Mobile_Operation_Band( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_Lock_NB_IoT_Frequency( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_Engineering_Mode( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_Enable_Disable_NB_IoT_Related_Event_Report( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_Clear_Stored_NB_IoT_GSM_EARFCN_List( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_Extended_Configuration_Setting( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_CloT_Optimization_Configuration( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_Time_Zone_Reporting( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_Query_APN_Rate_Control( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_Set_Scrambling_Algorithm( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_Configure_Networking_Mode( GSM_BC92_t BC92x );
 
-    GSM_BC92_Status_t GSM_BC92_Socket_Open( GSM_BC92_Instance_t * Instance, GSM_BC92_Socket_Address_t * Address, GSM_BC92_Socket_Port_t Port );
-    GSM_BC92_Status_t GSM_BC92_Socket_Close( GSM_BC92_Instance_t * Instance );
-    GSM_BC92_Status_t GSM_BC92_Socket_Query( GSM_BC92_Instance_t * Instance, GSM_BC92_Socket_Status_t * Status );
-    GSM_BC92_Status_t GSM_BC92_Socket_Write( GSM_BC92_Instance_t * Instance, GSM_BC92_Data_t * Data, GSM_BC92_DataLength_t DataLength );
-    GSM_BC92_Status_t GSM_BC92_Socket_Read( GSM_BC92_Instance_t * Instance, GSM_BC92_Data_t * Data, GSM_BC92_DataLength_t * DataLength );
+    GSM_BC92_Status_t GSM_BC92_Socket_Open( GSM_BC92_t BC92x, GSM_BC92_Socket_Address_t * Address, GSM_BC92_Socket_Port_t Port );
+    GSM_BC92_Status_t GSM_BC92_Socket_Close( GSM_BC92_t BC92x );
+    GSM_BC92_Status_t GSM_BC92_Socket_Query( GSM_BC92_t BC92x, GSM_BC92_Socket_Status_t * Status );
+    GSM_BC92_Status_t GSM_BC92_Socket_Write( GSM_BC92_t BC92x, GSM_BC92_Data_t * Data, GSM_BC92_DataLength_t DataLength );
+    GSM_BC92_Status_t GSM_BC92_Socket_Read( GSM_BC92_t BC92x, GSM_BC92_Data_t * Data, GSM_BC92_DataLength_t * DataLength );
     // TODO Add More Socket APIs
 
     // Hardware Related Commands
-    GSM_BC92_Status_t GSM_BC92_Set_UE_Functionality( GSM_BC92_Instance_t * Instance, GSM_BC92_Argument_Set_UE_Functionality_t GSM_BC92_Argument_Set_UE_Functionality );
-    // GSM_BC92_Status_t GSM_BC92_Configure_Sleep_Mode( GSM_BC92_Instance_t *Instance );
-    GSM_BC92_Status_t GSM_BC92_Reset_The_Module( GSM_BC92_Instance_t * Instance, GSM_BC92_Argument_Reset_The_Module_t GSM_BC92_Argument_Reset_The_Module );
-    GSM_BC92_Status_t GSM_BC92_Power_Off_The_Module( GSM_BC92_Instance_t * Instance, GSM_BC92_Argument_Power_Off_The_Module_t GSM_BC92_Argument_Power_Off_The_Module );
-    GSM_BC92_Status_t GSM_BC92_Return_Current_Date_and_Time( GSM_BC92_Instance_t * Instance );
-    GSM_BC92_Status_t GSM_BC92_Query_Power_Supply_Voltage( GSM_BC92_Instance_t * Instance );
-    // GSM_BC92_Status_t GSM_BC92_Enable_Disable_Deep_Sleep_Wakeup_Indication( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_Configure_Network_Status_Indication_Light( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_Read_ADC( GSM_BC92_Instance_t *Instance );
+    GSM_BC92_Status_t GSM_BC92_Set_UE_Functionality( GSM_BC92_t BC92x, GSM_BC92_Argument_Set_UE_Functionality_t GSM_BC92_Argument_Set_UE_Functionality );
+    // GSM_BC92_Status_t GSM_BC92_Configure_Sleep_Mode( GSM_BC92_t BC92x );
+    GSM_BC92_Status_t GSM_BC92_Reset_The_Module( GSM_BC92_t BC92x, GSM_BC92_Argument_Reset_The_Module_t GSM_BC92_Argument_Reset_The_Module );
+    GSM_BC92_Status_t GSM_BC92_Power_Off_The_Module( GSM_BC92_t BC92x, GSM_BC92_Argument_Power_Off_The_Module_t GSM_BC92_Argument_Power_Off_The_Module );
+    GSM_BC92_Status_t GSM_BC92_Return_Current_Date_and_Time( GSM_BC92_t BC92x );
+    GSM_BC92_Status_t GSM_BC92_Query_Power_Supply_Voltage( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_Enable_Disable_Deep_Sleep_Wakeup_Indication( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_Configure_Network_Status_Indication_Light( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_Read_ADC( GSM_BC92_t BC92x );
 
     // SMS Related Commands
-    GSM_BC92_Status_t GSM_BC92_Select_SMS_Message_Format( GSM_BC92_Instance_t * Instance, GSM_BC92_Argument_Select_SMS_Message_Format_t GSM_BC92_Argument_Select_SMS_Message_Format );
-    // GSM_BC92_Status_t GSM_BC92_Delete_SMS_Message( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_List_SMS_Messages_From_Preferred_Store( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_Read_SMS_Message( GSM_BC92_Instance_t *Instance );
-    GSM_BC92_Status_t GSM_BC92_Send_SMS_Message( GSM_BC92_Instance_t * Instance, GSM_BC92_Argument_Send_SMS_Message_t GSM_BC92_Argument_Send_SMS_Message );
-    // GSM_BC92_Status_t GSM_BC92_Write_SMS_Message_To_Memory( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_Send_SMS_Message_From_Storage( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_Send_SMS_Command( GSM_BC92_Instance_t *Instance );
-    // GSM_BC92_Status_t GSM_BC92_New_SMS_Message_Indications( GSM_BC92_Instance_t *Instance );
+    GSM_BC92_Status_t GSM_BC92_Select_SMS_Message_Format( GSM_BC92_t BC92x, GSM_BC92_Argument_Select_SMS_Message_Format_t GSM_BC92_Argument_Select_SMS_Message_Format );
+    // GSM_BC92_Status_t GSM_BC92_Delete_SMS_Message( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_List_SMS_Messages_From_Preferred_Store( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_Read_SMS_Message( GSM_BC92_t BC92x );
+    GSM_BC92_Status_t GSM_BC92_Send_SMS_Message( GSM_BC92_t BC92x, GSM_BC92_Argument_Send_SMS_Message_t GSM_BC92_Argument_Send_SMS_Message );
+    // GSM_BC92_Status_t GSM_BC92_Write_SMS_Message_To_Memory( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_Send_SMS_Message_From_Storage( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_Send_SMS_Command( GSM_BC92_t BC92x );
+    // GSM_BC92_Status_t GSM_BC92_New_SMS_Message_Indications( GSM_BC92_t BC92x );
 
     // #############################################################################
     // #### Public Variable(s) #####################################################
