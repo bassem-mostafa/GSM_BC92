@@ -37,7 +37,7 @@
 #endif
 
 #ifdef DEBUG
-    #undef DEBUG
+    // #undef DEBUG
 #endif
 
 // #############################################################################
@@ -1612,7 +1612,7 @@ static GSM_BC92_Status_t GSM_BC92_Set_All_Parameters_To_Manufacturer_Defaults_Ex
         Operation->Handler = GSM_BC92_Set_All_Parameters_To_Manufacturer_Defaults_Handler;
         Operation->Status = GSM_BC92_Status_Success;
         Operation->Timeout = GSM_BC92_Context.Timestamp;
-        GSM_BC92_Delay( BC92x, 3 );
+        GSM_BC92_Delay( BC92x, 10 );
     }
     while ( 0 );
 
@@ -4323,7 +4323,7 @@ static GSM_BC92_Status_t GSM_BC92_Return_Current_Date_and_Time_Handler( GSM_BC92
 
                         if ( Instance->OnTime.Callback != NULL )
                         {
-                            Instance->OnTime.Callback( BC92x, Timestamp, Instance->OnTime.Callback );
+                            Instance->OnTime.Callback( BC92x, Timestamp, Instance->OnTime.Context );
                         }
                     }
                     // Unsolicited Response(s)
