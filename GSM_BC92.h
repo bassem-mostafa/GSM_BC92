@@ -124,17 +124,17 @@ extern "C"
 
     typedef void GSM_BC92_CallbackContext_t;
 
-    typedef void ( GSM_BC92_CallbackOnComplete_t )( GSM_BC92_t BC92x, GSM_BC92_Status_t Status, GSM_BC92_CallbackContext_t * Context );
+    typedef void( GSM_BC92_CallbackOnComplete_t )( GSM_BC92_t BC92x, GSM_BC92_Status_t Status, GSM_BC92_CallbackContext_t * Context );
 
-    typedef void ( GSM_BC92_CallbackOnTime_t )( GSM_BC92_t BC92x, GSM_BC92_Timestamp_t Timestamp, GSM_BC92_CallbackContext_t * Context );
+    typedef void( GSM_BC92_CallbackOnTime_t )( GSM_BC92_t BC92x, GSM_BC92_Timestamp_t Timestamp, GSM_BC92_CallbackContext_t * Context );
 
-    typedef void ( GSM_BC92_CallbackOnRSSI_t )( GSM_BC92_t BC92x, GSM_BC92_RSSI_t RSSI, GSM_BC92_CallbackContext_t * Context );
+    typedef void( GSM_BC92_CallbackOnRSSI_t )( GSM_BC92_t BC92x, GSM_BC92_RSSI_t RSSI, GSM_BC92_CallbackContext_t * Context );
 
-    typedef void ( GSM_BC92_CallbackOnVoltage_t )( GSM_BC92_t BC92x, GSM_BC92_Voltage_t Voltage, GSM_BC92_CallbackContext_t * Context );
+    typedef void( GSM_BC92_CallbackOnVoltage_t )( GSM_BC92_t BC92x, GSM_BC92_Voltage_t Voltage, GSM_BC92_CallbackContext_t * Context );
 
-    typedef void ( GSM_BC92_CallbackOnSocketOpen_t )( GSM_BC92_t BC92x, GSM_BC92_CallbackContext_t * Context );
+    typedef void( GSM_BC92_CallbackOnSocketOpen_t )( GSM_BC92_t BC92x, GSM_BC92_CallbackContext_t * Context );
 
-    typedef void ( GSM_BC92_CallbackOnSocketClose_t )( GSM_BC92_t BC92x, GSM_BC92_CallbackContext_t * Context );
+    typedef void( GSM_BC92_CallbackOnSocketClose_t )( GSM_BC92_t BC92x, GSM_BC92_CallbackContext_t * Context );
 
     /**
      *  @brief GSM BC92 On Complete Configuration

@@ -61,8 +61,11 @@
 // #### Private Macro(s) #######################################################
 // #############################################################################
 
-#define GSM_BC92_BUFFER_SIZE_TRANSMIT ( 1024 )
-#define GSM_BC92_BUFFER_SIZE_RECEIVE  ( 256 )
+#define GSM_BC92_TRANSMIT_BUFFER_SIZE ( 64 )   // In bytes
+#define GSM_BC92_RECEIVE_BUFFER_SIZE  ( 1024 ) // In bytes
+
+#define GSM_BC92_COMMAND_LENGTH_MAX   ( 64 )   // In bytes
+#define GSM_BC92_RESPONSE_LENGTH_MAX  ( 1024 ) // In bytes
 
 // #############################################################################
 // #### Private Type(s) ########################################################
@@ -197,7 +200,7 @@ typedef enum GSM_BC92_CommandType
     GSM_BC92_CommandType_New_SMS_Message_Indications,
 } GSM_BC92_CommandType_t;
 
-typedef uint8_t GSM_BC92_CommandValue_t[ 0 ];
+typedef uint8_t GSM_BC92_CommandValue_t[ GSM_BC92_COMMAND_LENGTH_MAX ];
 
 typedef struct GSM_BC92_Command
 {
@@ -267,7 +270,7 @@ typedef enum GSM_BC92_ResponseType
     GSM_BC92_ResponseType_Power_Supply_Voltage,
 } GSM_BC92_ResponseType_t;
 
-typedef uint8_t GSM_BC92_ResponseValue_t[ 0 ];
+typedef uint8_t GSM_BC92_ResponseValue_t[ GSM_BC92_RESPONSE_LENGTH_MAX ];
 
 typedef GSM_BC92_Status_t ( *GSM_BC92_ResponseHandler_t )( GSM_BC92_t BC92x );
 
@@ -399,21 +402,12 @@ typedef struct GSM_BC92_Process
     GSM_BC92_ProcessContext_t Context; ///< Context
 } GSM_BC92_Process_t;
 
-typedef struct GSM_BC92_BufferTransmit
+typedef enum GSM_BC92_Event
 {
-    uint32_t Length;
-    // Note: The following MUST be kept in order
-    GSM_BC92_Command_t Command;
-    uint8_t Content[ GSM_BC92_BUFFER_SIZE_TRANSMIT ];
-} GSM_BC92_BufferTransmit_t;
-
-typedef struct GSM_BC92_BufferReceive
-{
-    uint32_t Length;
-    // Note: The following MUST be kept in order
-    GSM_BC92_Response_t Response;
-    uint8_t Content[ GSM_BC92_BUFFER_SIZE_RECEIVE ];
-} GSM_BC92_BufferReceive_t;
+    GSM_BC92_Event_None = 0,
+    GSM_BC92_Event_UART_Success = UTIL_BIT( 0 ),
+    GSM_BC92_Event_UART_Error = UTIL_BIT( 1 ),
+} GSM_BC92_Event_t;
 
 typedef struct GSM_BC92_Instance
 {
@@ -426,8 +420,17 @@ typedef struct GSM_BC92_Instance
     GPIO_t Interrupt;
     GPIO_t Indication;
 
-    GSM_BC92_BufferTransmit_t Transmit;
-    GSM_BC92_BufferReceive_t Receive;
+    BUFFER_t Transmit;
+    uint8_t TransmitContent[ GSM_BC92_TRANSMIT_BUFFER_SIZE ];
+
+    BUFFER_t Receive;
+    uint8_t ReceiveContent[ GSM_BC92_RECEIVE_BUFFER_SIZE ];
+
+    GSM_BC92_Command_t Command;
+    GSM_BC92_Response_t Response;
+
+    GSM_BC92_Event_t Event;
+
     GSM_BC92_Process_t Process;
 
     GSM_BC92_OnComplete_t OnComplete;
@@ -705,7 +708,7 @@ static GSM_BC92_Status_t GSM_BC92_Process_Initialize_Handler( GSM_BC92_t BC92x )
                 //        Operation->Status = GSM_BC92_Ping_Execute( BC92x );
                 //        break;
                 //      case GSM_BC92_OperationType_Ping:
-                switch ( Instance->Receive.Response.Type )
+                switch ( Instance->Response.Type )
                 {
                     case GSM_BC92_ResponseType_Ready:
                         // If First Power On, Skip Reset
@@ -979,7 +982,7 @@ static GSM_BC92_Status_t GSM_BC92_Power_Off_Handler( GSM_BC92_t BC92x )
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
@@ -1070,13 +1073,13 @@ static GSM_BC92_Status_t GSM_BC92_Power_On_Handler( GSM_BC92_t BC92x )
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "RDY", UTIL_SizeOfWithoutNull( "RDY" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "RDY", UTIL_SizeOfWithoutNull( "RDY" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ready;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ready;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
@@ -1164,25 +1167,25 @@ static GSM_BC92_Status_t GSM_BC92_Ping_Handler( GSM_BC92_t BC92x )
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT", UTIL_SizeOfWithoutNull( "AT" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT", UTIL_SizeOfWithoutNull( "AT" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -1203,6 +1206,7 @@ static GSM_BC92_Status_t GSM_BC92_Ping_Handler( GSM_BC92_t BC92x )
 static GSM_BC92_Status_t GSM_BC92_Ping_Execute( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+    BUFFER_Status_t BUFFER_Status = BUFFER_Status_Success;
 
     do
     {
@@ -1212,9 +1216,13 @@ static GSM_BC92_Status_t GSM_BC92_Ping_Execute( GSM_BC92_t BC92x )
         GSM_BC92_Process_t * Process = &Instance->Process;
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        const char command[] = "";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s", command );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Ping;
+        if ( ( BUFFER_Status = BUFFER_PushMemoryBack( &Instance->Transmit, ( uint8_t * ) "", UTIL_SizeOfWithoutNull( "" ) ) ) != BUFFER_Status_Success )
+        {
+            Status = GSM_BC92_Status_Error;
+            break;
+        }
+
+        Instance->Command.Type = GSM_BC92_CommandType_Ping;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -1258,40 +1266,40 @@ static GSM_BC92_Status_t GSM_BC92_Display_Product_Identification_Information_Han
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "Quectel_Ltd", UTIL_SizeOfWithoutNull( "Quectel_Ltd" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "Quectel_Ltd", UTIL_SizeOfWithoutNull( "Quectel_Ltd" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Device_Provider;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Device_Provider;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "Quectel_BC92", UTIL_SizeOfWithoutNull( "Quectel_BC92" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "Quectel_BC92", UTIL_SizeOfWithoutNull( "Quectel_BC92" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Device_Type;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Device_Type;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "Revision", UTIL_SizeOfWithoutNull( "Revision" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "Revision", UTIL_SizeOfWithoutNull( "Revision" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Device_Software;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Device_Software;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ATI", UTIL_SizeOfWithoutNull( "ATI" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ATI", UTIL_SizeOfWithoutNull( "ATI" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -1322,8 +1330,8 @@ static GSM_BC92_Status_t GSM_BC92_Display_Product_Identification_Information_Exe
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "I";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s", command );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Display_Product_Identification_Information;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s", command );
+        Instance->Command.Type = GSM_BC92_CommandType_Display_Product_Identification_Information;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -1367,25 +1375,25 @@ static GSM_BC92_Status_t GSM_BC92_Set_Command_Echo_Mode_Handler( GSM_BC92_t BC92
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ATE", UTIL_SizeOfWithoutNull( "ATE" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ATE", UTIL_SizeOfWithoutNull( "ATE" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -1415,8 +1423,8 @@ static GSM_BC92_Status_t GSM_BC92_Set_Command_Echo_Mode_Execute( GSM_BC92_t BC92
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "E";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s%d", command, GSM_BC92_Argument_Set_Command_Echo_Mode );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Set_Command_Echo_Mode;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s%d", command, GSM_BC92_Argument_Set_Command_Echo_Mode );
+        Instance->Command.Type = GSM_BC92_CommandType_Set_Command_Echo_Mode;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -1460,25 +1468,25 @@ static GSM_BC92_Status_t GSM_BC92_Store_Current_Parameters_To_User_Defined_Profi
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT&W", UTIL_SizeOfWithoutNull( "AT&W" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT&W", UTIL_SizeOfWithoutNull( "AT&W" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -1509,8 +1517,8 @@ static GSM_BC92_Status_t GSM_BC92_Store_Current_Parameters_To_User_Defined_Profi
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "&W";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s%d", command, GSM_BC92_Argument_Store_Current_Parameters_To_User_Defined_Profile );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Store_Current_Parameters_To_User_Defined_Profile;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s%d", command, GSM_BC92_Argument_Store_Current_Parameters_To_User_Defined_Profile );
+        Instance->Command.Type = GSM_BC92_CommandType_Store_Current_Parameters_To_User_Defined_Profile;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -1554,25 +1562,25 @@ static GSM_BC92_Status_t GSM_BC92_Set_All_Parameters_To_Manufacturer_Defaults_Ha
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT&F", UTIL_SizeOfWithoutNull( "AT&F" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT&F", UTIL_SizeOfWithoutNull( "AT&F" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -1602,8 +1610,8 @@ static GSM_BC92_Status_t GSM_BC92_Set_All_Parameters_To_Manufacturer_Defaults_Ex
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "&F";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s%d", command, GSM_BC92_Argument_Set_All_Parameters_To_Manufacturer_Profile_Defaults );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Set_All_Parameters_To_Manufacturer_Defaults;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s%d", command, GSM_BC92_Argument_Set_All_Parameters_To_Manufacturer_Profile_Defaults );
+        Instance->Command.Type = GSM_BC92_CommandType_Set_All_Parameters_To_Manufacturer_Defaults;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -1646,40 +1654,40 @@ static GSM_BC92_Status_t GSM_BC92_Request_Manufacturer_Identification_Handler( G
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "Quectel_Ltd", UTIL_SizeOfWithoutNull( "Quectel_Ltd" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "Quectel_Ltd", UTIL_SizeOfWithoutNull( "Quectel_Ltd" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Device_Provider;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Device_Provider;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "Quectel_BC92", UTIL_SizeOfWithoutNull( "Quectel_BC92" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "Quectel_BC92", UTIL_SizeOfWithoutNull( "Quectel_BC92" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Device_Type;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Device_Type;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "Revision", UTIL_SizeOfWithoutNull( "Revision" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "Revision", UTIL_SizeOfWithoutNull( "Revision" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Device_Manufacturer;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Device_Manufacturer;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+CGMI", UTIL_SizeOfWithoutNull( "AT+CGMI" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+CGMI", UTIL_SizeOfWithoutNull( "AT+CGMI" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -1710,8 +1718,8 @@ static GSM_BC92_Status_t GSM_BC92_Request_Manufacturer_Identification_Execute( G
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+CGMI";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s", command );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Request_Manufacturer_Identification;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s", command );
+        Instance->Command.Type = GSM_BC92_CommandType_Request_Manufacturer_Identification;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -1756,30 +1764,30 @@ static GSM_BC92_Status_t GSM_BC92_Request_Model_Identification_Handler( GSM_BC92
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "Quectel_BC92", UTIL_SizeOfWithoutNull( "Quectel_BC92" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "Quectel_BC92", UTIL_SizeOfWithoutNull( "Quectel_BC92" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Device_Type;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Device_Type;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+CGMM", UTIL_SizeOfWithoutNull( "AT+CGMM" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+CGMM", UTIL_SizeOfWithoutNull( "AT+CGMM" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -1810,8 +1818,8 @@ static GSM_BC92_Status_t GSM_BC92_Request_Model_Identification_Execute( GSM_BC92
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+CGMM";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s", command );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Request_Model_Identification;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s", command );
+        Instance->Command.Type = GSM_BC92_CommandType_Request_Model_Identification;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -1855,30 +1863,30 @@ static GSM_BC92_Status_t GSM_BC92_Request_Manufacturer_Revision_Handler( GSM_BC9
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "Revision", UTIL_SizeOfWithoutNull( "Revision" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "Revision", UTIL_SizeOfWithoutNull( "Revision" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Device_Software;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Device_Software;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+CGMR", UTIL_SizeOfWithoutNull( "AT+CGMR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+CGMR", UTIL_SizeOfWithoutNull( "AT+CGMR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -1909,8 +1917,8 @@ static GSM_BC92_Status_t GSM_BC92_Request_Manufacturer_Revision_Execute( GSM_BC9
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+CGMR";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s", command );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Request_Manufacturer_Revision;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s", command );
+        Instance->Command.Type = GSM_BC92_CommandType_Request_Manufacturer_Revision;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -1953,30 +1961,30 @@ static GSM_BC92_Status_t GSM_BC92_Request_Product_Serial_Number_Handler( GSM_BC9
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "+CGSN", UTIL_SizeOfWithoutNull( "+CGSN" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "+CGSN", UTIL_SizeOfWithoutNull( "+CGSN" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Device_Serial;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Device_Serial;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+CGSN", UTIL_SizeOfWithoutNull( "AT+CGSN" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+CGSN", UTIL_SizeOfWithoutNull( "AT+CGSN" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -2006,8 +2014,8 @@ static GSM_BC92_Status_t GSM_BC92_Request_Product_Serial_Number_Execute( GSM_BC9
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+CGSN";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s=%d", command, GSM_BC92_Argument_Request_Product_Serial_Number );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Request_Product_Serial_Number;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s=%d", command, GSM_BC92_Argument_Request_Product_Serial_Number );
+        Instance->Command.Type = GSM_BC92_CommandType_Request_Product_Serial_Number;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -2051,25 +2059,25 @@ static GSM_BC92_Status_t GSM_BC92_Report_Mobile_Termination_Error_Handler( GSM_B
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+CMEE", UTIL_SizeOfWithoutNull( "AT+CMEE" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+CMEE", UTIL_SizeOfWithoutNull( "AT+CMEE" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -2100,8 +2108,8 @@ static GSM_BC92_Status_t GSM_BC92_Report_Mobile_Termination_Error_Execute( GSM_B
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+CMEE";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s=%d", command, GSM_BC92_Argument_Report_Mobile_Termination_Error );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Report_Mobile_Termination_Error;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s=%d", command, GSM_BC92_Argument_Report_Mobile_Termination_Error );
+        Instance->Command.Type = GSM_BC92_CommandType_Report_Mobile_Termination_Error;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -2145,30 +2153,30 @@ static GSM_BC92_Status_t GSM_BC92_Extended_Error_Report_Handler( GSM_BC92_t BC92
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+CEER", UTIL_SizeOfWithoutNull( "AT+CEER" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+CEER", UTIL_SizeOfWithoutNull( "AT+CEER" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "+CEER", UTIL_SizeOfWithoutNull( "+CEER" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "+CEER", UTIL_SizeOfWithoutNull( "+CEER" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Report_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Report_Error;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -2199,8 +2207,8 @@ static GSM_BC92_Status_t GSM_BC92_Extended_Error_Report_Execute( GSM_BC92_t BC92
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+CEER";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s", command );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Extended_Error_Report;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s", command );
+        Instance->Command.Type = GSM_BC92_CommandType_Extended_Error_Report;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -2244,30 +2252,30 @@ static GSM_BC92_Status_t GSM_BC92_Set_TE_TA_Fixed_Local_Rate_Handler( GSM_BC92_t
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+IPR", UTIL_SizeOfWithoutNull( "AT+IPR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+IPR", UTIL_SizeOfWithoutNull( "AT+IPR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "+IPR", UTIL_SizeOfWithoutNull( "+IPR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "+IPR", UTIL_SizeOfWithoutNull( "+IPR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Serial_Rate;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Serial_Rate;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -2297,8 +2305,8 @@ static GSM_BC92_Status_t GSM_BC92_Set_TE_TA_Fixed_Local_Rate_Execute( GSM_BC92_t
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+IPR";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s=%d", command, GSM_BC92_Argument_Set_TE_TA_Fixed_Local_Rate );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Set_TE_TA_Fixed_Local_Rate;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s=%d", command, GSM_BC92_Argument_Set_TE_TA_Fixed_Local_Rate );
+        Instance->Command.Type = GSM_BC92_CommandType_Set_TE_TA_Fixed_Local_Rate;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -2342,30 +2350,30 @@ static GSM_BC92_Status_t GSM_BC92_Set_TE_TA_Control_Character_Framing_Handler( G
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+ICF", UTIL_SizeOfWithoutNull( "AT+ICF" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+ICF", UTIL_SizeOfWithoutNull( "AT+ICF" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "+ICF", UTIL_SizeOfWithoutNull( "+ICF" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "+ICF", UTIL_SizeOfWithoutNull( "+ICF" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Serial_Framing;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Serial_Framing;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -2396,8 +2404,8 @@ static GSM_BC92_Status_t GSM_BC92_Set_TE_TA_Control_Character_Framing_Execute( G
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+ICF";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s=%d,%d", command, GSM_BC92_Argument_Set_TE_TA_Control_Character_Framing.Format, GSM_BC92_Argument_Set_TE_TA_Control_Character_Framing.Parity );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Set_TE_TA_Control_Character_Framing;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s=%d,%d", command, GSM_BC92_Argument_Set_TE_TA_Control_Character_Framing.Format, GSM_BC92_Argument_Set_TE_TA_Control_Character_Framing.Parity );
+        Instance->Command.Type = GSM_BC92_CommandType_Set_TE_TA_Control_Character_Framing;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -2441,30 +2449,30 @@ static GSM_BC92_Status_t GSM_BC92_Set_TE_TA_Local_Data_Flow_Control_Handler( GSM
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+IFC", UTIL_SizeOfWithoutNull( "AT+IFC" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+IFC", UTIL_SizeOfWithoutNull( "AT+IFC" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "+IFC", UTIL_SizeOfWithoutNull( "+IFC" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "+IFC", UTIL_SizeOfWithoutNull( "+IFC" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Serial_Control;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Serial_Control;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -2495,8 +2503,8 @@ static GSM_BC92_Status_t GSM_BC92_Set_TE_TA_Local_Data_Flow_Control_Execute( GSM
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+IFC";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s=%d,%d", command, GSM_BC92_Argument_Set_TE_TA_Local_Data_Flow_Control.TE, GSM_BC92_Argument_Set_TE_TA_Local_Data_Flow_Control.TA );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Set_TE_TA_Local_Data_Flow_Control;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s=%d,%d", command, GSM_BC92_Argument_Set_TE_TA_Local_Data_Flow_Control.TE, GSM_BC92_Argument_Set_TE_TA_Local_Data_Flow_Control.TA );
+        Instance->Command.Type = GSM_BC92_CommandType_Set_TE_TA_Local_Data_Flow_Control;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -2540,30 +2548,30 @@ static GSM_BC92_Status_t GSM_BC92_Enter_PIN_Handler( GSM_BC92_t BC92x )
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+CPIN", UTIL_SizeOfWithoutNull( "AT+CPIN" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+CPIN", UTIL_SizeOfWithoutNull( "AT+CPIN" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "+CPIN", UTIL_SizeOfWithoutNull( "+CPIN" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "+CPIN", UTIL_SizeOfWithoutNull( "+CPIN" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_SIM_Status;
+                        Instance->Response.Type = GSM_BC92_ResponseType_SIM_Status;
                         Operation->Status = GSM_BC92_Status_Success;
                         GSM_BC92_SIM_Status_Handler( BC92x );
                     }
@@ -2595,8 +2603,8 @@ static GSM_BC92_Status_t GSM_BC92_Enter_PIN_Execute( GSM_BC92_t BC92x, GSM_BC92_
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+CPIN";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s=%s", command, GSM_BC92_Argument_Enter_PIN );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Enter_Pin;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s=%s", command, GSM_BC92_Argument_Enter_PIN );
+        Instance->Command.Type = GSM_BC92_CommandType_Enter_Pin;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -2640,49 +2648,49 @@ static GSM_BC92_Status_t GSM_BC92_Request_International_Mobile_Subscriber_Identi
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                         break;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                         break;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+CIMI", UTIL_SizeOfWithoutNull( "AT+CIMI" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+CIMI", UTIL_SizeOfWithoutNull( "AT+CIMI" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                         break;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "", UTIL_SizeOfWithoutNull( "" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "", UTIL_SizeOfWithoutNull( "" ) ) == 0 )
                     {
                         // FIXME Matches Any String
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_SIM_International_Mobile_Subscriber_Identity;
+                        Instance->Response.Type = GSM_BC92_ResponseType_SIM_International_Mobile_Subscriber_Identity;
                         Operation->Status = GSM_BC92_Status_Success;
                         // TODO Could it be useful to report Mobile Country Codes (MCC), Mobile Network Codes (MNC), and others ?
-                        if ( memcmp( Instance->Receive.Response.Value, "60201", UTIL_SizeOfWithoutNull( "60201" ) ) == 0 )
+                        if ( memcmp( Instance->Response.Value, "60201", UTIL_SizeOfWithoutNull( "60201" ) ) == 0 )
                         {
                             GSM_Debug( "SIM Operator: Orange" );
                         }
-                        else if ( memcmp( Instance->Receive.Response.Value, "60202", UTIL_SizeOfWithoutNull( "60202" ) ) == 0 )
+                        else if ( memcmp( Instance->Response.Value, "60202", UTIL_SizeOfWithoutNull( "60202" ) ) == 0 )
                         {
                             GSM_Debug( "SIM Operator: Vodafone" );
                         }
-                        else if ( memcmp( Instance->Receive.Response.Value, "60203", UTIL_SizeOfWithoutNull( "60203" ) ) == 0 )
+                        else if ( memcmp( Instance->Response.Value, "60203", UTIL_SizeOfWithoutNull( "60203" ) ) == 0 )
                         {
                             GSM_Debug( "SIM Operator: E&" );
                         }
-                        else if ( memcmp( Instance->Receive.Response.Value, "60204", UTIL_SizeOfWithoutNull( "60204" ) ) == 0 )
+                        else if ( memcmp( Instance->Response.Value, "60204", UTIL_SizeOfWithoutNull( "60204" ) ) == 0 )
                         {
                             GSM_Debug( "SIM Operator: WE" );
                         }
@@ -2719,8 +2727,8 @@ static GSM_BC92_Status_t GSM_BC92_Request_International_Mobile_Subscriber_Identi
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+CIMI";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s", command );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Request_International_Mobile_Subscriber_Identity;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s", command );
+        Instance->Command.Type = GSM_BC92_CommandType_Request_International_Mobile_Subscriber_Identity;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -2764,30 +2772,30 @@ static GSM_BC92_Status_t GSM_BC92_USIM_Card_Identification_Handler( GSM_BC92_t B
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+QCCID", UTIL_SizeOfWithoutNull( "AT+QCCID" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+QCCID", UTIL_SizeOfWithoutNull( "AT+QCCID" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "+QCCID", UTIL_SizeOfWithoutNull( "+QCCID" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "+QCCID", UTIL_SizeOfWithoutNull( "+QCCID" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_SIM_Integrated_Circuit_Card_Identification;
+                        Instance->Response.Type = GSM_BC92_ResponseType_SIM_Integrated_Circuit_Card_Identification;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -2817,8 +2825,8 @@ static GSM_BC92_Status_t GSM_BC92_USIM_Card_Identification_Execute( GSM_BC92_t B
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+QCCID";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s", command );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_USIM_Card_Identification;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s", command );
+        Instance->Command.Type = GSM_BC92_CommandType_USIM_Card_Identification;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -2862,30 +2870,30 @@ static GSM_BC92_Status_t GSM_BC92_Signal_Quality_Report_Handler( GSM_BC92_t BC92
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+CSQ", UTIL_SizeOfWithoutNull( "AT+CSQ" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+CSQ", UTIL_SizeOfWithoutNull( "AT+CSQ" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "+CSQ", UTIL_SizeOfWithoutNull( "+CSQ" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "+CSQ", UTIL_SizeOfWithoutNull( "+CSQ" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Signal_Quality_Report;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Signal_Quality_Report;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -2915,8 +2923,8 @@ static GSM_BC92_Status_t GSM_BC92_Signal_Quality_Report_Execute( GSM_BC92_t BC92
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+CSQ";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s", command );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Signal_Quality_Report;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s", command );
+        Instance->Command.Type = GSM_BC92_CommandType_Signal_Quality_Report;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -2960,30 +2968,30 @@ static GSM_BC92_Status_t GSM_BC92_GSM_Network_Registration_Status_Handler( GSM_B
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+CREG", UTIL_SizeOfWithoutNull( "AT+CREG" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+CREG", UTIL_SizeOfWithoutNull( "AT+CREG" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "+CREG", UTIL_SizeOfWithoutNull( "+CREG" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "+CREG", UTIL_SizeOfWithoutNull( "+CREG" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_GSM_Network_Registration_Status;
+                        Instance->Response.Type = GSM_BC92_ResponseType_GSM_Network_Registration_Status;
                         Operation->Status = GSM_BC92_Status_Success;
                         GSM_BC92_GSM_Registration_Status_Handler( BC92x );
                     }
@@ -3015,8 +3023,8 @@ static GSM_BC92_Status_t GSM_BC92_GSM_Network_Registration_Status_Execute( GSM_B
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+CREG";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s=%d", command, GSM_BC92_Argument_GSM_Network_Registration_Status );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_GSM_Network_Registration_Status;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s=%d", command, GSM_BC92_Argument_GSM_Network_Registration_Status );
+        Instance->Command.Type = GSM_BC92_CommandType_GSM_Network_Registration_Status;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -3060,30 +3068,30 @@ static GSM_BC92_Status_t GSM_BC92_GPRS_Network_Registration_Status_Handler( GSM_
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+CGREG", UTIL_SizeOfWithoutNull( "AT+CGREG" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+CGREG", UTIL_SizeOfWithoutNull( "AT+CGREG" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "+CGREG", UTIL_SizeOfWithoutNull( "+GCREG" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "+CGREG", UTIL_SizeOfWithoutNull( "+GCREG" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_GPRS_Network_Registration_Status;
+                        Instance->Response.Type = GSM_BC92_ResponseType_GPRS_Network_Registration_Status;
                         Operation->Status = GSM_BC92_Status_Success;
                         GSM_BC92_GPRS_Registration_Status_Handler( BC92x );
                     }
@@ -3115,8 +3123,8 @@ static GSM_BC92_Status_t GSM_BC92_GPRS_Network_Registration_Status_Execute( GSM_
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+CGREG";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s=%d", command, GSM_BC92_Argument_GPRS_Network_Registration_Status );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_GPRS_Network_Registration_Status;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s=%d", command, GSM_BC92_Argument_GPRS_Network_Registration_Status );
+        Instance->Command.Type = GSM_BC92_CommandType_GPRS_Network_Registration_Status;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -3160,30 +3168,30 @@ static GSM_BC92_Status_t GSM_BC92_PS_Attach_or_Detach_Handler( GSM_BC92_t BC92x 
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+CGATT", UTIL_SizeOfWithoutNull( "AT+CGATT" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+CGATT", UTIL_SizeOfWithoutNull( "AT+CGATT" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "+CGATT", UTIL_SizeOfWithoutNull( "+CGATT" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "+CGATT", UTIL_SizeOfWithoutNull( "+CGATT" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_PS_Attach_or_Detach;
+                        Instance->Response.Type = GSM_BC92_ResponseType_PS_Attach_or_Detach;
                         Operation->Status = GSM_BC92_Status_Success;
                         GSM_BC92_PS_Attach_or_Detach_Status_Handler( BC92x );
                     }
@@ -3215,8 +3223,8 @@ static GSM_BC92_Status_t GSM_BC92_PS_Attach_or_Detach_Execute( GSM_BC92_t BC92x,
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+CGATT";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s=%d", command, GSM_BC92_Argument_PacketSwitched );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_PS_Attach_Or_Detach;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s=%d", command, GSM_BC92_Argument_PacketSwitched );
+        Instance->Command.Type = GSM_BC92_CommandType_PS_Attach_Or_Detach;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -3260,30 +3268,30 @@ static GSM_BC92_Status_t GSM_BC92_Set_Default_PSD_Connection_Settings_Handler( G
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+QCGDEFCONT", UTIL_SizeOfWithoutNull( "AT+QCGDEFCONT" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+QCGDEFCONT", UTIL_SizeOfWithoutNull( "AT+QCGDEFCONT" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "+QCGDEFCONT", UTIL_SizeOfWithoutNull( "+QCGDEFCONT" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "+QCGDEFCONT", UTIL_SizeOfWithoutNull( "+QCGDEFCONT" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Set_Default_PSD_Connection_Settings;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Set_Default_PSD_Connection_Settings;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -3314,8 +3322,8 @@ static GSM_BC92_Status_t GSM_BC92_Set_Default_PSD_Connection_Settings_Execute( G
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+QCGDEFCONT";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s=\"%s\"", command, "IPV4V6" );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Set_Default_PSD_Connection_Settings;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s=\"%s\"", command, "IPV4V6" );
+        Instance->Command.Type = GSM_BC92_CommandType_Set_Default_PSD_Connection_Settings;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -3359,30 +3367,30 @@ static GSM_BC92_Status_t GSM_BC92_Define_A_PDP_Context_Handler( GSM_BC92_t BC92x
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+CGDCONT", UTIL_SizeOfWithoutNull( "AT+CGDCONT" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+CGDCONT", UTIL_SizeOfWithoutNull( "AT+CGDCONT" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "+CGDCONT", UTIL_SizeOfWithoutNull( "+CGDCONT" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "+CGDCONT", UTIL_SizeOfWithoutNull( "+CGDCONT" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Define_A_PDP_Context;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Define_A_PDP_Context;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -3413,8 +3421,8 @@ static GSM_BC92_Status_t GSM_BC92_Define_A_PDP_Context_Execute( GSM_BC92_t BC92x
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+CGDCONT";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s=%d,\"IP\"", command, GSM_BC92_Argument_PDP_Context );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Define_A_PDP_Context;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s=%d,\"IP\"", command, GSM_BC92_Argument_PDP_Context );
+        Instance->Command.Type = GSM_BC92_CommandType_Define_A_PDP_Context;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -3458,30 +3466,30 @@ static GSM_BC92_Status_t GSM_BC92_PDP_Context_Activation_or_Deactivation_Handler
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+CGACT", UTIL_SizeOfWithoutNull( "AT+CGACT" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+CGACT", UTIL_SizeOfWithoutNull( "AT+CGACT" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "+CGACT", UTIL_SizeOfWithoutNull( "+CGACT" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "+CGACT", UTIL_SizeOfWithoutNull( "+CGACT" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_PDP_Context_Activation_Or_Deactivation;
+                        Instance->Response.Type = GSM_BC92_ResponseType_PDP_Context_Activation_Or_Deactivation;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -3512,8 +3520,8 @@ static GSM_BC92_Status_t GSM_BC92_PDP_Context_Activation_or_Deactivation_Execute
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+CGACT";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s=%d", command, State );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_PDP_Context_Activation_Or_Deactivation;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s=%d", command, State );
+        Instance->Command.Type = GSM_BC92_CommandType_PDP_Context_Activation_Or_Deactivation;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -3557,30 +3565,30 @@ static GSM_BC92_Status_t GSM_BC92_Show_PDP_Addresses_Handler( GSM_BC92_t BC92x )
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+CGPADDR", UTIL_SizeOfWithoutNull( "AT+CGPADDR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+CGPADDR", UTIL_SizeOfWithoutNull( "AT+CGPADDR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "+CGPADDR", UTIL_SizeOfWithoutNull( "+CGPADDR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "+CGPADDR", UTIL_SizeOfWithoutNull( "+CGPADDR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Show_PDP_Addresses;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Show_PDP_Addresses;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -3612,9 +3620,9 @@ static GSM_BC92_Status_t GSM_BC92_Show_PDP_Addresses_Execute( GSM_BC92_t BC92x, 
 
         const char command[] = "+CGPADDR";
         // FIXME Use the following
-        //    Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s=%d", command, GSM_BC92_Argument_PDP_Context );
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s", command );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Show_PDP_Addresses;
+        //    UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s=%d", command, GSM_BC92_Argument_PDP_Context );
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s", command );
+        Instance->Command.Type = GSM_BC92_CommandType_Show_PDP_Addresses;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -3658,34 +3666,34 @@ static GSM_BC92_Status_t GSM_BC92_Socket_Open_Handler( GSM_BC92_t BC92x )
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+QIOPEN", UTIL_SizeOfWithoutNull( "AT+QIOPEN" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+QIOPEN", UTIL_SizeOfWithoutNull( "AT+QIOPEN" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "+QIOPEN", UTIL_SizeOfWithoutNull( "+QIOPEN" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "+QIOPEN", UTIL_SizeOfWithoutNull( "+QIOPEN" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Open_Socket;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Open_Socket;
                         Operation->Handler = NULL;
 
                         int32_t socket_id = 0;
                         int32_t result = 0;
-                        sscanf( Instance->Receive.Response.Value, "+QIOPEN: %ld,%ld", &socket_id, &result );
+                        sscanf( Instance->Response.Value, "+QIOPEN: %ld,%ld", &socket_id, &result );
 
                         switch ( result )
                         {
@@ -3732,8 +3740,8 @@ static GSM_BC92_Status_t GSM_BC92_Socket_Open_Execute( GSM_BC92_t BC92x, GSM_BC9
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+QIOPEN";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s=1,0,\"TCP\",\"%s\",%d", command, Address, Port );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Open_A_Socket;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s=1,0,\"TCP\",\"%s\",%d", command, Address, Port );
+        Instance->Command.Type = GSM_BC92_CommandType_Open_A_Socket;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -3777,36 +3785,36 @@ static GSM_BC92_Status_t GSM_BC92_Socket_Write_Handler( GSM_BC92_t BC92x )
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+QISEND", UTIL_SizeOfWithoutNull( "AT+QISEND" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+QISEND", UTIL_SizeOfWithoutNull( "AT+QISEND" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "SEND OK", UTIL_SizeOfWithoutNull( "SEND OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "SEND OK", UTIL_SizeOfWithoutNull( "SEND OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Send_Text_String_Data;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Send_Text_String_Data;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                         // TODO Data Send Success Callback
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "SEND FAIL", UTIL_SizeOfWithoutNull( "SEND FAIL" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "SEND FAIL", UTIL_SizeOfWithoutNull( "SEND FAIL" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Send_Text_String_Data;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Send_Text_String_Data;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                         // TODO Data Send Fail Callback
@@ -3839,8 +3847,8 @@ static GSM_BC92_Status_t GSM_BC92_Socket_Write_Execute( GSM_BC92_t BC92x, GSM_BC
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+QISEND";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s=0,%d,\"%s\"", command, DataLength, Data );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Send_Text_String_Data;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s=0,%d,\"%s\"", command, DataLength, Data );
+        Instance->Command.Type = GSM_BC92_CommandType_Send_Text_String_Data;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -3884,40 +3892,40 @@ static GSM_BC92_Status_t GSM_BC92_Socket_Read_Handler( GSM_BC92_t BC92x )
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+QIRD", UTIL_SizeOfWithoutNull( "AT+QIRD" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+QIRD", UTIL_SizeOfWithoutNull( "AT+QIRD" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "+QIRD", UTIL_SizeOfWithoutNull( "+QIRD" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "+QIRD", UTIL_SizeOfWithoutNull( "+QIRD" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Retrieve_The_Received_Tcp_Ip_Data;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Retrieve_The_Received_Tcp_Ip_Data;
                         Operation->Status = GSM_BC92_Status_Success;
 
                         int32_t read_length = 0;
-                        sscanf( Instance->Receive.Response.Value, "+QIRD: %ld", &read_length );
+                        sscanf( Instance->Response.Value, "+QIRD: %ld", &read_length );
                         for ( int32_t i = 0; i < read_length; ++i )
                         {
                             GSM_BC92_Read( BC92x );
                         }
 
-                        GSM_Debug( "Received Data[%d]=%s", read_length, Instance->Receive.Content + Instance->Receive.Length - read_length );
+                        GSM_Debug( "Received Data[%d]=%s", read_length, Instance->Response.Value + UTIL_StringLength( Instance->Response.Value ) - read_length );
                         // TODO Data Read Callback
                     }
                     // Unsolicited Response(s)
@@ -3947,8 +3955,8 @@ static GSM_BC92_Status_t GSM_BC92_Socket_Read_Execute( GSM_BC92_t BC92x, GSM_BC9
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+QIRD";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s=0,%d", command, *DataLength );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Retrieve_The_Received_Tcp_Ip_Data;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s=0,%d", command, *DataLength );
+        Instance->Command.Type = GSM_BC92_CommandType_Retrieve_The_Received_Tcp_Ip_Data;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -3992,30 +4000,30 @@ static GSM_BC92_Status_t GSM_BC92_Set_UE_Functionality_Handler( GSM_BC92_t BC92x
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+CFUN", UTIL_SizeOfWithoutNull( "AT+CSQ" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+CFUN", UTIL_SizeOfWithoutNull( "AT+CSQ" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "+CFUN", UTIL_SizeOfWithoutNull( "+CFUN" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "+CFUN", UTIL_SizeOfWithoutNull( "+CFUN" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Device_Functionality;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Device_Functionality;
                         Operation->Status = GSM_BC92_Status_Success;
                         GSM_BC92_Device_Functionality_Handler( BC92x );
                     }
@@ -4047,8 +4055,8 @@ static GSM_BC92_Status_t GSM_BC92_Set_UE_Functionality_Execute( GSM_BC92_t BC92x
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+CFUN";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s=%d,%d", command, GSM_BC92_Argument_Set_UE_Functionality.Level, GSM_BC92_Argument_Set_UE_Functionality.Reset );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Set_UE_Functionality;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s=%d,%d", command, GSM_BC92_Argument_Set_UE_Functionality.Level, GSM_BC92_Argument_Set_UE_Functionality.Reset );
+        Instance->Command.Type = GSM_BC92_CommandType_Set_UE_Functionality;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -4092,30 +4100,30 @@ static GSM_BC92_Status_t GSM_BC92_Reset_The_Module_Handler( GSM_BC92_t BC92x )
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "RDY", UTIL_SizeOfWithoutNull( "RDY" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "RDY", UTIL_SizeOfWithoutNull( "RDY" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ready;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ready;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+QRST", UTIL_SizeOfWithoutNull( "AT+QRST" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+QRST", UTIL_SizeOfWithoutNull( "AT+QRST" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -4146,8 +4154,8 @@ static GSM_BC92_Status_t GSM_BC92_Reset_The_Module_Execute( GSM_BC92_t BC92x, GS
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+QRST";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s=%d", command, GSM_BC92_Argument_Reset_The_Module );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Reset_The_Module;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s=%d", command, GSM_BC92_Argument_Reset_The_Module );
+        Instance->Command.Type = GSM_BC92_CommandType_Reset_The_Module;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -4191,31 +4199,31 @@ static GSM_BC92_Status_t GSM_BC92_Power_Off_The_Module_Handler( GSM_BC92_t BC92x
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "NORMAL POWER DOWN", UTIL_SizeOfWithoutNull( "NORMAL POWER DOWN" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "NORMAL POWER DOWN", UTIL_SizeOfWithoutNull( "NORMAL POWER DOWN" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Normal_Power_Down;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Normal_Power_Down;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+QPOWD", UTIL_SizeOfWithoutNull( "AT+QPOWD" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+QPOWD", UTIL_SizeOfWithoutNull( "AT+QPOWD" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -4246,8 +4254,8 @@ static GSM_BC92_Status_t GSM_BC92_Power_Off_The_Module_Execute( GSM_BC92_t BC92x
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+QPOWD";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s=%d", command, GSM_BC92_Argument_Power_Off_The_Module );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Power_Off_The_Module;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s=%d", command, GSM_BC92_Argument_Power_Off_The_Module );
+        Instance->Command.Type = GSM_BC92_CommandType_Power_Off_The_Module;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -4291,34 +4299,34 @@ static GSM_BC92_Status_t GSM_BC92_Return_Current_Date_and_Time_Handler( GSM_BC92
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+CCLK", UTIL_SizeOfWithoutNull( "AT+CCLK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+CCLK", UTIL_SizeOfWithoutNull( "AT+CCLK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "+CCLK", UTIL_SizeOfWithoutNull( "+CCLK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "+CCLK", UTIL_SizeOfWithoutNull( "+CCLK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Current_Date_And_Time;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Current_Date_And_Time;
                         Operation->Status = GSM_BC92_Status_Success;
 
                         GSM_BC92_Timestamp_t Timestamp;
-                        sscanf( Instance->Receive.Response.Value, "+CCLK: \"%d/%d/%d,%d:%d:%d\"", &Timestamp.Year, &Timestamp.Month, &Timestamp.Day, &Timestamp.Hour, &Timestamp.Minute, &Timestamp.Second );
+                        sscanf( Instance->Response.Value, "+CCLK: \"%d/%d/%d,%d:%d:%d\"", &Timestamp.Year, &Timestamp.Month, &Timestamp.Day, &Timestamp.Hour, &Timestamp.Minute, &Timestamp.Second );
                         Timestamp.Year += 2000;
 
                         if ( Instance->OnTime.Callback != NULL )
@@ -4354,8 +4362,8 @@ static GSM_BC92_Status_t GSM_BC92_Return_Current_Date_and_Time_Execute( GSM_BC92
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+CCLK";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s?", command );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Return_Current_Date_And_Time;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s?", command );
+        Instance->Command.Type = GSM_BC92_CommandType_Return_Current_Date_And_Time;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -4399,33 +4407,33 @@ static GSM_BC92_Status_t GSM_BC92_Query_Power_Supply_Voltage_Handler( GSM_BC92_t
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+CBC", UTIL_SizeOfWithoutNull( "AT+CBC" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+CBC", UTIL_SizeOfWithoutNull( "AT+CBC" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "+CBC", UTIL_SizeOfWithoutNull( "+CBC" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "+CBC", UTIL_SizeOfWithoutNull( "+CBC" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Power_Supply_Voltage;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Power_Supply_Voltage;
                         Operation->Status = GSM_BC92_Status_Success;
                         int32_t voltage = 0;
-                        sscanf( Instance->Receive.Response.Value, "+CBC: %*d,%*d,%ld", &voltage );
+                        sscanf( Instance->Response.Value, "+CBC: %*d,%*d,%ld", &voltage );
                         if ( Instance->OnVoltage.Callback != NULL )
                         {
                             Instance->OnVoltage.Callback( BC92x, voltage, Instance->OnVoltage.Context );
@@ -4458,8 +4466,8 @@ static GSM_BC92_Status_t GSM_BC92_Query_Power_Supply_Voltage_Execute( GSM_BC92_t
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+CBC";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s", command );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Query_Power_Supply_Voltage;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s", command );
+        Instance->Command.Type = GSM_BC92_CommandType_Query_Power_Supply_Voltage;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -4502,25 +4510,25 @@ static GSM_BC92_Status_t GSM_BC92_Select_SMS_Message_Format_Handler( GSM_BC92_t 
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+CMGF", UTIL_SizeOfWithoutNull( "AT+CMGF" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+CMGF", UTIL_SizeOfWithoutNull( "AT+CMGF" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -4551,8 +4559,8 @@ static GSM_BC92_Status_t GSM_BC92_Select_SMS_Message_Format_Execute( GSM_BC92_t 
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+CMGF";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s=%d", command, GSM_BC92_Argument_Select_SMS_Message_Format );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Select_SMS_Message_Format;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s=%d", command, GSM_BC92_Argument_Select_SMS_Message_Format );
+        Instance->Command.Type = GSM_BC92_CommandType_Select_SMS_Message_Format;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
@@ -4596,35 +4604,35 @@ static GSM_BC92_Status_t GSM_BC92_Send_SMS_Message_Handler( GSM_BC92_t BC92x )
         }
         else
         {
-            switch ( Instance->Receive.Response.Type )
+            switch ( Instance->Response.Type )
             {
                 case GSM_BC92_ResponseType_Unknown:
                     // Solicited Response(s)
-                    if ( memcmp( Instance->Receive.Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ok;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, ">", UTIL_SizeOfWithoutNull( ">" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, ">", UTIL_SizeOfWithoutNull( ">" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_SMS_Start;
+                        Instance->Response.Type = GSM_BC92_ResponseType_SMS_Start;
                         Operation->Status = GSM_BC92_Write( BC92x );
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Error;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
                         Operation->Handler = NULL;
                         Operation->Status = GSM_BC92_Status_Error;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "AT+CMGS", UTIL_SizeOfWithoutNull( "AT+CMGS" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "AT+CMGS", UTIL_SizeOfWithoutNull( "AT+CMGS" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Echo;
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
-                    if ( memcmp( Instance->Receive.Response.Value, "+CMGS", UTIL_SizeOfWithoutNull( "+CMGS" ) ) == 0 )
+                    if ( memcmp( Instance->Response.Value, "+CMGS", UTIL_SizeOfWithoutNull( "+CMGS" ) ) == 0 )
                     {
-                        Instance->Receive.Response.Type = GSM_BC92_ResponseType_SMS_Sent;
+                        Instance->Response.Type = GSM_BC92_ResponseType_SMS_Sent;
                         Operation->Status = GSM_BC92_Status_Success;
                     }
                     // Unsolicited Response(s)
@@ -4655,14 +4663,14 @@ static GSM_BC92_Status_t GSM_BC92_Send_SMS_Message_Execute( GSM_BC92_t BC92x, GS
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         const char command[] = "+CMGS";
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s=%s", command, GSM_BC92_Argument_Send_SMS_Message.Number );
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_Send_SMS_Message;
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s=%s", command, GSM_BC92_Argument_Send_SMS_Message.Number );
+        Instance->Command.Type = GSM_BC92_CommandType_Send_SMS_Message;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
 
-        Instance->Transmit.Length = UTIL_StringFormatBufferAppend( Instance->Transmit.Command.Value, 0, UTIL_SizeOf( Instance->Transmit.Content ), "%s\x1A", GSM_BC92_Argument_Send_SMS_Message.Content );
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s\x1A", GSM_BC92_Argument_Send_SMS_Message.Content );
         Operation->Type = GSM_BC92_OperationType_Send_SMS_Message;
         Operation->Handler = GSM_BC92_Send_SMS_Message_Handler;
         Operation->Status = GSM_BC92_Status_Success;
@@ -4685,25 +4693,25 @@ static GSM_BC92_Status_t GSM_BC92_PS_Attach_or_Detach_Status_Handler( GSM_BC92_t
         GSM_BC92_Process_t * Process = &Instance->Process;
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        switch ( Instance->Receive.Response.Type )
+        switch ( Instance->Response.Type )
         {
             case GSM_BC92_ResponseType_Unknown:
                 // Unsolicited Response(s)
-                if ( memcmp( ( char * ) Instance->Receive.Response.Value, "+CGATT", UTIL_SizeOfWithoutNull( "+CGATT" ) ) != 0 )
+                if ( memcmp( ( char * ) Instance->Response.Value, "+CGATT", UTIL_SizeOfWithoutNull( "+CGATT" ) ) != 0 )
                 {
                     // Not the right handler, skip
                     break;
                 }
-                Instance->Receive.Response.Type = GSM_BC92_ResponseType_PS_Attach_or_Detach;
+                Instance->Response.Type = GSM_BC92_ResponseType_PS_Attach_or_Detach;
                 // no break
 
             case GSM_BC92_ResponseType_PS_Attach_or_Detach:
-                if ( memcmp( Instance->Receive.Response.Value, "+CGATT: 1", UTIL_SizeOfWithoutNull( "+CGATT: 1" ) ) == 0 )
+                if ( memcmp( Instance->Response.Value, "+CGATT: 1", UTIL_SizeOfWithoutNull( "+CGATT: 1" ) ) == 0 )
                 {
                     // TODO Call PS Network Callback
                     GSM_Debug( "Packet Switched Attached" );
                 }
-                if ( memcmp( Instance->Receive.Response.Value, "+CGATT: 0", UTIL_SizeOfWithoutNull( "+CGATT: 0" ) ) == 0 )
+                if ( memcmp( Instance->Response.Value, "+CGATT: 0", UTIL_SizeOfWithoutNull( "+CGATT: 0" ) ) == 0 )
                 {
                     // TODO Call PS Network Callback
                     GSM_Debug( "Packet Switched Detached" );
@@ -4733,16 +4741,16 @@ static GSM_BC92_Status_t GSM_BC92_SMS_Received_Handler( GSM_BC92_t BC92x )
         GSM_BC92_Process_t * Process = &Instance->Process;
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        switch ( Instance->Receive.Response.Type )
+        switch ( Instance->Response.Type )
         {
             case GSM_BC92_ResponseType_Unknown:
                 // Unsolicited Response(s)
-                if ( memcmp( ( char * ) Instance->Receive.Response.Value, "+CMTI", UTIL_SizeOfWithoutNull( "+CMTI" ) ) != 0 )
+                if ( memcmp( ( char * ) Instance->Response.Value, "+CMTI", UTIL_SizeOfWithoutNull( "+CMTI" ) ) != 0 )
                 {
                     // Not the right handler, skip
                     break;
                 }
-                Instance->Receive.Response.Type = GSM_BC92_ResponseType_SMS_Received;
+                Instance->Response.Type = GSM_BC92_ResponseType_SMS_Received;
                 // no break
 
             case GSM_BC92_ResponseType_SMS_Received:
@@ -4773,45 +4781,45 @@ static GSM_BC92_Status_t GSM_BC92_GPRS_Registration_Status_Handler( GSM_BC92_t B
         GSM_BC92_Process_t * Process = &Instance->Process;
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        switch ( Instance->Receive.Response.Type )
+        switch ( Instance->Response.Type )
         {
             case GSM_BC92_ResponseType_Unknown:
                 // Unsolicited Response(s)
-                if ( memcmp( ( char * ) Instance->Receive.Response.Value, "+CGREG", UTIL_SizeOfWithoutNull( "+CGREG" ) ) != 0 )
+                if ( memcmp( ( char * ) Instance->Response.Value, "+CGREG", UTIL_SizeOfWithoutNull( "+CGREG" ) ) != 0 )
                 {
                     // Not the right handler, skip
                     break;
                 }
-                Instance->Receive.Response.Type = GSM_BC92_ResponseType_GPRS_Network_Registration_Status;
+                Instance->Response.Type = GSM_BC92_ResponseType_GPRS_Network_Registration_Status;
                 // no break
 
             case GSM_BC92_ResponseType_GPRS_Network_Registration_Status:
-                if ( memcmp( Instance->Receive.Response.Value, "+CGREG: 5", UTIL_SizeOfWithoutNull( "+CGGREG: 5" ) ) == 0 )
+                if ( memcmp( Instance->Response.Value, "+CGREG: 5", UTIL_SizeOfWithoutNull( "+CGGREG: 5" ) ) == 0 )
                 {
                     // TODO Call GPRS Network Callback
                     GSM_Debug( "GPRS Network Registered (Roaming)" );
                 }
-                if ( memcmp( Instance->Receive.Response.Value, "+CGREG: 4", UTIL_SizeOfWithoutNull( "+CGGREG: 4" ) ) == 0 )
+                if ( memcmp( Instance->Response.Value, "+CGREG: 4", UTIL_SizeOfWithoutNull( "+CGGREG: 4" ) ) == 0 )
                 {
                     // TODO Call GPRS Network Callback
                     GSM_Debug( "GPRS Network Unknown" );
                 }
-                if ( memcmp( Instance->Receive.Response.Value, "+CGREG: 3", UTIL_SizeOfWithoutNull( "+CGREG: 3" ) ) == 0 )
+                if ( memcmp( Instance->Response.Value, "+CGREG: 3", UTIL_SizeOfWithoutNull( "+CGREG: 3" ) ) == 0 )
                 {
                     // TODO Call GPRS Network Callback
                     GSM_Debug( "GPRS Network Registration Denied" );
                 }
-                if ( memcmp( Instance->Receive.Response.Value, "+CGREG: 2", UTIL_SizeOfWithoutNull( "+CGREG: 2" ) ) == 0 )
+                if ( memcmp( Instance->Response.Value, "+CGREG: 2", UTIL_SizeOfWithoutNull( "+CGREG: 2" ) ) == 0 )
                 {
                     // TODO Call GPRS Network Callback
                     GSM_Debug( "GPRS Network Search" );
                 }
-                if ( memcmp( Instance->Receive.Response.Value, "+CGREG: 1", UTIL_SizeOfWithoutNull( "+CGREG: 1" ) ) == 0 )
+                if ( memcmp( Instance->Response.Value, "+CGREG: 1", UTIL_SizeOfWithoutNull( "+CGREG: 1" ) ) == 0 )
                 {
                     // TODO Call GPRS Network Callback
                     GSM_Debug( "GPRS Network Registered" );
                 }
-                if ( memcmp( Instance->Receive.Response.Value, "+CGREG: 0", UTIL_SizeOfWithoutNull( "+CGREG: 0" ) ) == 0 )
+                if ( memcmp( Instance->Response.Value, "+CGREG: 0", UTIL_SizeOfWithoutNull( "+CGREG: 0" ) ) == 0 )
                 {
                     // TODO Call GPRS Network Callback
                     GSM_Debug( "GPRS Network Not Registered" );
@@ -4844,35 +4852,35 @@ static GSM_BC92_Status_t GSM_BC92_Result_Code_Handler( GSM_BC92_t BC92x )
         GSM_BC92_Process_t * Process = &Instance->Process;
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        switch ( Instance->Receive.Response.Type )
+        switch ( Instance->Response.Type )
         {
             case GSM_BC92_ResponseType_Unknown:
                 // Unsolicited Response(s)
-                if ( memcmp( ( char * ) Instance->Receive.Response.Value, "+QIURC", UTIL_SizeOfWithoutNull( "+QIURC" ) ) != 0 )
+                if ( memcmp( ( char * ) Instance->Response.Value, "+QIURC", UTIL_SizeOfWithoutNull( "+QIURC" ) ) != 0 )
                 {
                     // Not the right handler, skip
                     break;
                 }
-                Instance->Receive.Response.Type = GSM_BC92_ResponseType_Socket_UnsolicitedResultCode;
+                Instance->Response.Type = GSM_BC92_ResponseType_Socket_UnsolicitedResultCode;
                 // no break
 
             case GSM_BC92_ResponseType_Socket_UnsolicitedResultCode:
-                if ( memcmp( Instance->Receive.Response.Value, "+QIURC: \"closed\"", UTIL_SizeOfWithoutNull( "+QIURC: \"closed\"" ) ) == 0 )
+                if ( memcmp( Instance->Response.Value, "+QIURC: \"closed\"", UTIL_SizeOfWithoutNull( "+QIURC: \"closed\"" ) ) == 0 )
                 {
                     int32_t socket_id = 0;
-                    sscanf( Instance->Receive.Response.Value, "+QIURC: \"closed\",%ld", &socket_id );
+                    sscanf( Instance->Response.Value, "+QIURC: \"closed\",%ld", &socket_id );
                     if ( Instance->OnSocketClose.Callback != NULL )
                     {
                         Instance->OnSocketClose.Callback( BC92x, Instance->OnSocketClose.Context );
                     }
                     break;
                 }
-                if ( memcmp( Instance->Receive.Response.Value, "+QIURC: \"recv\"", UTIL_SizeOfWithoutNull( "+QIURC: \"recv\"" ) ) == 0 )
+                if ( memcmp( Instance->Response.Value, "+QIURC: \"recv\"", UTIL_SizeOfWithoutNull( "+QIURC: \"recv\"" ) ) == 0 )
                 {
                     bool full_buffer = false;
                     int32_t socket_id = 0;
-                    sscanf( Instance->Receive.Response.Value, "+QIURC: \"recv\",%ld", &socket_id );
-                    full_buffer = sscanf( Instance->Receive.Response.Value, "+QIURC: \"recv\",%*ld,\"buff full\"" ) == 0 ? true : false;
+                    sscanf( Instance->Response.Value, "+QIURC: \"recv\",%ld", &socket_id );
+                    full_buffer = sscanf( Instance->Response.Value, "+QIURC: \"recv\",%*ld,\"buff full\"" ) == 0 ? true : false;
                     GSM_Debug( "Received Data Indication %d%s", socket_id, ( char *[] ) { "", ": FULL" }[ full_buffer ] );
                     // TODO Call Socket Data Callback
                     break;
@@ -4902,40 +4910,40 @@ static GSM_BC92_Status_t GSM_BC92_GSM_Registration_Status_Handler( GSM_BC92_t BC
         GSM_BC92_Process_t * Process = &Instance->Process;
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        switch ( Instance->Receive.Response.Type )
+        switch ( Instance->Response.Type )
         {
             case GSM_BC92_ResponseType_Unknown:
                 // Unsolicited Response(s)
-                if ( memcmp( ( char * ) Instance->Receive.Response.Value, "+CREG", UTIL_SizeOfWithoutNull( "+CREG" ) ) != 0 )
+                if ( memcmp( ( char * ) Instance->Response.Value, "+CREG", UTIL_SizeOfWithoutNull( "+CREG" ) ) != 0 )
                 {
                     // Not the right handler, skip
                     break;
                 }
-                Instance->Receive.Response.Type = GSM_BC92_ResponseType_GSM_Network_Registration_Status;
+                Instance->Response.Type = GSM_BC92_ResponseType_GSM_Network_Registration_Status;
                 // no break
 
             case GSM_BC92_ResponseType_GSM_Network_Registration_Status:
-                if ( memcmp( Instance->Receive.Response.Value, "+CREG: 4", UTIL_SizeOfWithoutNull( "+CREG: 4" ) ) == 0 )
+                if ( memcmp( Instance->Response.Value, "+CREG: 4", UTIL_SizeOfWithoutNull( "+CREG: 4" ) ) == 0 )
                 {
                     // TODO Call GSM Network Callback
                     GSM_Debug( "GSM Network Unknown" );
                 }
-                if ( memcmp( Instance->Receive.Response.Value, "+CREG: 3", UTIL_SizeOfWithoutNull( "+CREG: 3" ) ) == 0 )
+                if ( memcmp( Instance->Response.Value, "+CREG: 3", UTIL_SizeOfWithoutNull( "+CREG: 3" ) ) == 0 )
                 {
                     // TODO Call GSM Network Callback
                     GSM_Debug( "GSM Network Registration Denied" );
                 }
-                if ( memcmp( Instance->Receive.Response.Value, "+CREG: 2", UTIL_SizeOfWithoutNull( "+CREG: 2" ) ) == 0 )
+                if ( memcmp( Instance->Response.Value, "+CREG: 2", UTIL_SizeOfWithoutNull( "+CREG: 2" ) ) == 0 )
                 {
                     // TODO Call GSM Network Callback
                     GSM_Debug( "GSM Network Search" );
                 }
-                if ( memcmp( Instance->Receive.Response.Value, "+CREG: 1", UTIL_SizeOfWithoutNull( "+CREG: 1" ) ) == 0 )
+                if ( memcmp( Instance->Response.Value, "+CREG: 1", UTIL_SizeOfWithoutNull( "+CREG: 1" ) ) == 0 )
                 {
                     // TODO Call GSM Network Callback
                     GSM_Debug( "GSM Network Registered" );
                 }
-                if ( memcmp( Instance->Receive.Response.Value, "+CREG: 0", UTIL_SizeOfWithoutNull( "+CREG: 0" ) ) == 0 )
+                if ( memcmp( Instance->Response.Value, "+CREG: 0", UTIL_SizeOfWithoutNull( "+CREG: 0" ) ) == 0 )
                 {
                     // TODO Call GSM Network Callback
                     GSM_Debug( "GSM Network Not Registered" );
@@ -4965,30 +4973,30 @@ static GSM_BC92_Status_t GSM_BC92_SIM_Status_Handler( GSM_BC92_t BC92x )
         GSM_BC92_Process_t * Process = &Instance->Process;
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        switch ( Instance->Receive.Response.Type )
+        switch ( Instance->Response.Type )
         {
             case GSM_BC92_ResponseType_Unknown:
                 // Unsolicited Response(s)
-                if ( memcmp( ( char * ) Instance->Receive.Response.Value, "+CPIN", UTIL_SizeOfWithoutNull( "+CPIN" ) ) != 0 )
+                if ( memcmp( ( char * ) Instance->Response.Value, "+CPIN", UTIL_SizeOfWithoutNull( "+CPIN" ) ) != 0 )
                 {
                     // Not the right handler, skip
                     break;
                 }
-                Instance->Receive.Response.Type = GSM_BC92_ResponseType_SIM_Status;
+                Instance->Response.Type = GSM_BC92_ResponseType_SIM_Status;
                 // no break
 
             case GSM_BC92_ResponseType_SIM_Status:
-                if ( memcmp( Instance->Receive.Response.Value, "+CPIN: READY", UTIL_SizeOfWithoutNull( "+CPIN: READY" ) ) == 0 )
+                if ( memcmp( Instance->Response.Value, "+CPIN: READY", UTIL_SizeOfWithoutNull( "+CPIN: READY" ) ) == 0 )
                 {
                     // TODO Call SIM Ready Status Callback
                     GSM_Debug( "SIM Status Ready" );
                 }
-                if ( memcmp( Instance->Receive.Response.Value, "+CPIN: SIM PIN", UTIL_SizeOfWithoutNull( "+CPIN: SIM PIN" ) ) == 0 )
+                if ( memcmp( Instance->Response.Value, "+CPIN: SIM PIN", UTIL_SizeOfWithoutNull( "+CPIN: SIM PIN" ) ) == 0 )
                 {
                     // TODO Call SIM Requires PIN Status Callback
                     GSM_Debug( "SIM Status Requires PIN" );
                 }
-                if ( memcmp( Instance->Receive.Response.Value, "+CPIN: SIM PUK", UTIL_SizeOfWithoutNull( "+CPIN: SIM PUK" ) ) == 0 )
+                if ( memcmp( Instance->Response.Value, "+CPIN: SIM PUK", UTIL_SizeOfWithoutNull( "+CPIN: SIM PUK" ) ) == 0 )
                 {
                     // TODO Call SIM Requires PUK Status Callback
                     GSM_Debug( "SIM Status Requires PUK" );
@@ -5018,25 +5026,25 @@ static GSM_BC92_Status_t GSM_BC92_Device_Functionality_Handler( GSM_BC92_t BC92x
         GSM_BC92_Process_t * Process = &Instance->Process;
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        switch ( Instance->Receive.Response.Type )
+        switch ( Instance->Response.Type )
         {
             case GSM_BC92_ResponseType_Unknown:
                 // Unsolicited Response(s)
-                if ( memcmp( ( char * ) Instance->Receive.Response.Value, "+CFUN", UTIL_SizeOfWithoutNull( "+CFUN" ) ) != 0 )
+                if ( memcmp( ( char * ) Instance->Response.Value, "+CFUN", UTIL_SizeOfWithoutNull( "+CFUN" ) ) != 0 )
                 {
                     // Not the right handler, skip
                     break;
                 }
-                Instance->Receive.Response.Type = GSM_BC92_ResponseType_Device_Functionality;
+                Instance->Response.Type = GSM_BC92_ResponseType_Device_Functionality;
                 // no break
 
             case GSM_BC92_ResponseType_Device_Functionality:
-                if ( memcmp( Instance->Receive.Response.Value, "+CFUN: 0", UTIL_SizeOfWithoutNull( "+CFUN: 0" ) ) == 0 )
+                if ( memcmp( Instance->Response.Value, "+CFUN: 0", UTIL_SizeOfWithoutNull( "+CFUN: 0" ) ) == 0 )
                 {
                     // TODO Call Device Functionality Minimal Callback
                     GSM_Debug( "Device Functionality Minimal" );
                 }
-                if ( memcmp( Instance->Receive.Response.Value, "+CFUN: 1", UTIL_SizeOfWithoutNull( "+CFUN: 1" ) ) == 0 )
+                if ( memcmp( Instance->Response.Value, "+CFUN: 1", UTIL_SizeOfWithoutNull( "+CFUN: 1" ) ) == 0 )
                 {
                     // TODO Call Device Functionality Full Callback
                     GSM_Debug( "Device Functionality Full" );
@@ -5066,16 +5074,16 @@ static GSM_BC92_Status_t GSM_BC92_Device_Reset_Handler( GSM_BC92_t BC92x )
         GSM_BC92_Process_t * Process = &Instance->Process;
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        switch ( Instance->Receive.Response.Type )
+        switch ( Instance->Response.Type )
         {
             case GSM_BC92_ResponseType_Unknown:
                 // Unsolicited Response(s)
-                if ( memcmp( Instance->Receive.Response.Value, "RDY", UTIL_SizeOfWithoutNull( "RDY" ) ) != 0 )
+                if ( memcmp( Instance->Response.Value, "RDY", UTIL_SizeOfWithoutNull( "RDY" ) ) != 0 )
                 {
                     // Not the right handler, skip
                     break;
                 }
-                Instance->Receive.Response.Type = GSM_BC92_ResponseType_Ready;
+                Instance->Response.Type = GSM_BC92_ResponseType_Ready;
                 // no break
 
             case GSM_BC92_ResponseType_Ready:
@@ -5106,7 +5114,7 @@ static GSM_BC92_Status_t GSM_BC92_UnSolicited_Handler( GSM_BC92_t BC92x )
         GSM_BC92_Process_t * Process = &Instance->Process;
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        switch ( Instance->Receive.Response.Type )
+        switch ( Instance->Response.Type )
         {
             case GSM_BC92_ResponseType_Unknown:
                 // Unsolicited Response(s)
@@ -5125,7 +5133,7 @@ static GSM_BC92_Status_t GSM_BC92_UnSolicited_Handler( GSM_BC92_t BC92x )
                 break;
         }
 
-        if ( Instance->Receive.Response.Type == GSM_BC92_ResponseType_Unknown )
+        if ( Instance->Response.Type == GSM_BC92_ResponseType_Unknown )
         {
             GSM_Warning( "No Handler" );
         }
@@ -5186,6 +5194,7 @@ static GSM_BC92_Status_t GSM_BC92_IsReady( GSM_BC92_t BC92x )
 static GSM_BC92_Status_t GSM_BC92_Parse( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+    BUFFER_Status_t BUFFER_Status = BUFFER_Status_Success;
 
     do
     {
@@ -5201,24 +5210,25 @@ static GSM_BC92_Status_t GSM_BC92_Parse( GSM_BC92_t BC92x )
         }
 
         const char delimiter[] = "\r\n";
-        if ( strstr( ( char * ) Instance->Receive.Content, delimiter ) == ( char * ) Instance->Receive.Content )
+        if ( strstr( ( char * ) Instance->Response.Value, delimiter ) == ( char * ) Instance->Response.Value )
         {
             // start delimiter remove
-            memmove( Instance->Receive.Content, Instance->Receive.Content + UTIL_SizeOfWithoutNull( delimiter ), Instance->Receive.Length - UTIL_SizeOfWithoutNull( delimiter ) );
-            Instance->Receive.Length -= UTIL_SizeOfWithoutNull( delimiter );
-            Instance->Receive.Content[ Instance->Receive.Length ] = 0;
+            if ( ( BUFFER_Status = BUFFER_PullMemoryFront( &Instance->Receive, NULL, UTIL_StringLength( Instance->Response.Value ) ) ) != BUFFER_Status_Success )
+            {
+                Status = GSM_BC92_Status_Error;
+                break;
+            }
             break;
         }
 
-        if ( strstr( ( char * ) Instance->Receive.Content, delimiter ) == NULL )
+        if ( strstr( ( char * ) Instance->Response.Value, delimiter ) == NULL )
         {
             // end delimiter not yet received
-            if ( Instance->Transmit.Command.Type == GSM_BC92_CommandType_Send_SMS_Message
-                 && memcmp( Instance->Receive.Content, "> ", UTIL_SizeOfWithoutNull( "> " ) ) == 0 )
+            if ( Instance->Command.Type == GSM_BC92_CommandType_Send_SMS_Message
+                 && memcmp( Instance->Response.Value, "> ", UTIL_SizeOfWithoutNull( "> " ) ) == 0 )
             {
                 // FIXME SMS Content Handling
                 // Note: Consider end delimiter received and continue
-                Instance->Receive.Length += UTIL_SizeOfWithoutNull( delimiter );
             }
             else
             {
@@ -5226,27 +5236,33 @@ static GSM_BC92_Status_t GSM_BC92_Parse( GSM_BC92_t BC92x )
             }
         }
 
-        // end delimiter remove
-        Instance->Receive.Length -= UTIL_SizeOfWithoutNull( delimiter );
-        Instance->Receive.Content[ Instance->Receive.Length ] = 0;
-        Instance->Receive.Response.Type = GSM_BC92_ResponseType_Unknown;
+        // Remove Response
+        if ( ( BUFFER_Status = BUFFER_PullMemoryFront( &Instance->Receive, NULL, UTIL_StringLength( Instance->Response.Value ) ) ) != BUFFER_Status_Success )
+        {
+            Status = GSM_BC92_Status_Error;
+            break;
+        }
 
-        GSM_Debug( "Received [%d]: %s", Instance->Receive.Length, Instance->Receive.Content );
+        // end delimiter remove
+        Instance->Response.Value[ UTIL_StringLength( Instance->Response.Value ) - UTIL_SizeOfWithoutNull( delimiter ) ] = 0;
+        Instance->Response.Type = GSM_BC92_ResponseType_Unknown;
+
+        GSM_Debug( "Received [%d]: %s", UTIL_StringLength( Instance->Response.Value ), Instance->Response.Value );
         if ( Operation->Handler != NULL )
         {
             if ( ( Status = Operation->Handler( BC92x ) ) != GSM_BC92_Status_Success )
             {
                 // FIXME Operation Failure handling
-                GSM_Warning( "Solicited Response [%d]: %s, Status: %d", Instance->Receive.Length, Instance->Receive.Content, Status );
+                GSM_Warning( "Solicited Response [%d]: %s, Status: %d", UTIL_StringLength( Instance->Response.Value ), Instance->Response.Value, Status );
             }
         }
 
-        if ( Instance->Receive.Response.Type == GSM_BC92_ResponseType_Unknown )
+        if ( Instance->Response.Type == GSM_BC92_ResponseType_Unknown )
         {
             if ( ( Status = GSM_BC92_UnSolicited_Handler( BC92x ) ) != GSM_BC92_Status_Success )
             {
                 // FIXME Unknown response handling
-                GSM_Warning( "UnSolicited Response [%d]: %s, Status: %d", Instance->Receive.Length, Instance->Receive.Content, Status );
+                GSM_Warning( "UnSolicited Response [%d]: %s, Status: %d", UTIL_StringLength( Instance->Response.Value ), Instance->Response.Value, Status );
             }
         }
 
@@ -5258,10 +5274,8 @@ static GSM_BC92_Status_t GSM_BC92_Parse( GSM_BC92_t BC92x )
             }
         }
 
-        // Remove Response
-        Instance->Receive.Length = 0;
-        Instance->Receive.Content[ Instance->Receive.Length ] = 0;
-        Instance->Receive.Response.Type = GSM_BC92_ResponseType_None;
+        // Response Cleanup
+        Instance->Response.Type = GSM_BC92_ResponseType_None;
     }
     while ( 0 );
 
@@ -5272,24 +5286,31 @@ static GSM_BC92_Status_t GSM_BC92_Read( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
     UART_Status_t UART_Status = UART_Status_Success;
+    BUFFER_Status_t BUFFER_Status = BUFFER_Status_Success;
 
     do
     {
         GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
 
         GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
-        GSM_BC92_Process_t * Process = &Instance->Process;
-        GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        if ( ( UART_Status = UART_Read( Instance->UARTx, Instance->Receive.Content + Instance->Receive.Length, 1 ) ) == UART_Status_Success )
+        UART_Data_t Data = 0;
+        if ( ( UART_Status = UART_Read( Instance->UARTx, &Data, UTIL_SizeOf( Data ) ) ) == UART_Status_Success )
         {
-            Instance->Receive.Length += 1;
-            if ( Instance->Receive.Length >= UTIL_SizeOf( Instance->Receive.Content ) )
+            if ( ( BUFFER_Status = BUFFER_PushMemoryBack( &Instance->Receive, &Data, UTIL_SizeOf( Data ) ) ) != BUFFER_Status_Success )
             {
-                GSM_Error( "Reached MAX supported size" );
-                Instance->Receive.Length = 0;
+                GSM_Error( "Reached MAX Supported Size!" );
+                Status = GSM_BC92_Status_Error;
+                break;
             }
-            Instance->Receive.Content[ Instance->Receive.Length ] = 0;
+
+            if ( ( BUFFER_Status = BUFFER_PeekMemoryFront( &Instance->Receive, Instance->Response.Value, Instance->Receive.Length ) ) != BUFFER_Status_Success )
+            {
+                Status = GSM_BC92_Status_Error;
+                break;
+            }
+
+            Instance->Response.Value[ Instance->Receive.Length ] = 0; // NULL termination
         }
     }
     while ( 0 );
@@ -5300,29 +5321,29 @@ static GSM_BC92_Status_t GSM_BC92_Read( GSM_BC92_t BC92x )
 static GSM_BC92_Status_t GSM_BC92_Execute( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+    BUFFER_Status_t BUFFER_Status = BUFFER_Status_Success;
 
     do
     {
         GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
 
         GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
-        GSM_BC92_Process_t * Process = &Instance->Process;
-        GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        if ( Instance->Transmit.Length + UTIL_SizeOfWithoutNull( "AT" ) + UTIL_SizeOfWithoutNull( "\r" ) >= UTIL_SizeOf( Instance->Transmit.Content ) )
+        if ( ( BUFFER_Status = BUFFER_PushMemoryBack( &Instance->Transmit, ( uint8_t * ) "AT", UTIL_SizeOfWithoutNull( "AT" ) ) ) != BUFFER_Status_Success )
         {
             GSM_Error( "Reached MAX Supported Size!" );
             Status = GSM_BC92_Status_Error;
+            break;
         }
-        else
+
+        if ( ( BUFFER_Status = BUFFER_PushMemoryBack( &Instance->Transmit, Instance->Command.Value, UTIL_StringLength( Instance->Command.Value ) ) ) != BUFFER_Status_Success )
         {
-            UTIL_MemoryCopy( Instance->Transmit.Content + UTIL_SizeOfWithoutNull( "AT" ), Instance->Transmit.Content, Instance->Transmit.Length );
-            UTIL_MemoryCopy( Instance->Transmit.Content, "AT", UTIL_SizeOfWithoutNull( "AT" ) );
-            Instance->Transmit.Length += UTIL_SizeOfWithoutNull( "AT" );
-            GSM_Debug( "Execute [%d]: %.*s", Instance->Transmit.Length, Instance->Transmit.Length, Instance->Transmit.Content );
-            Instance->Transmit.Length += UTIL_StringFormatBufferAppend( Instance->Transmit.Content, Instance->Transmit.Length, UTIL_SizeOf( Instance->Transmit.Content ), "\r" );
-            Status = GSM_BC92_Write( BC92x );
+            GSM_Error( "Reached MAX Supported Size!" );
+            Status = GSM_BC92_Status_Error;
+            break;
         }
+
+        Status = GSM_BC92_Write( BC92x );
     }
     while ( 0 );
 
@@ -5332,6 +5353,7 @@ static GSM_BC92_Status_t GSM_BC92_Execute( GSM_BC92_t BC92x )
 static GSM_BC92_Status_t GSM_BC92_Write( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+    BUFFER_Status_t BUFFER_Status = BUFFER_Status_Success;
     UART_Status_t UART_Status = UART_Status_Success;
 
     do
@@ -5339,10 +5361,34 @@ static GSM_BC92_Status_t GSM_BC92_Write( GSM_BC92_t BC92x )
         GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
 
         GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
-        GSM_BC92_Process_t * Process = &Instance->Process;
-        GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        if ( ( UART_Status = UART_Write( Instance->UARTx, ( uint8_t * ) Instance->Transmit.Content, Instance->Transmit.Length ) ) != UART_Status_Success )
+        const char delimiter[] = "\r";
+
+        if ( ( BUFFER_Status = BUFFER_PushMemoryBack( &Instance->Transmit, ( uint8_t * ) delimiter, UTIL_SizeOfWithoutNull( delimiter ) ) ) != BUFFER_Status_Success )
+        {
+            GSM_Error( "Reached MAX Supported Size!" );
+            Status = GSM_BC92_Status_Error;
+            break;
+        }
+
+        if ( Instance->Transmit.Length >= UTIL_SizeOf( Instance->Command.Value ) )
+        {
+            GSM_Error( "Reached MAX Supported Size!" );
+            Status = GSM_BC92_Status_Error;
+            break;
+        }
+
+        Instance->Command.Value[ Instance->Transmit.Length ] = 0; // NULL termination
+        if ( ( BUFFER_Status = BUFFER_PullMemoryFront( &Instance->Transmit, Instance->Command.Value, Instance->Transmit.Length ) ) != BUFFER_Status_Success )
+        {
+            GSM_Error( "Reached MAX Supported Size!" );
+            Status = GSM_BC92_Status_Error;
+            break;
+        }
+
+        GSM_Debug( "Execute [%d]: %.*s", UTIL_StringLength( Instance->Command.Value ) - UTIL_SizeOfWithoutNull( delimiter ), UTIL_StringLength( Instance->Command.Value ) - UTIL_SizeOfWithoutNull( delimiter ), Instance->Command.Value );
+
+        if ( ( UART_Status = UART_Write( Instance->UARTx, Instance->Command.Value, UTIL_StringLength( Instance->Command.Value ) ) ) != UART_Status_Success )
         {
             Status = GSM_BC92_Status_Error;
             break;
@@ -5383,27 +5429,36 @@ GSM_BC92_Status_t GSM_BC92_Bind( GSM_BC92_t BC92x, GSM_BC92_Interface_t Interfac
 GSM_BC92_Status_t GSM_BC92_Initialize( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+    BUFFER_Status_t BUFFER_Status = BUFFER_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
 
         GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
 
-        Instance->Transmit.Length = 0;
-        Instance->Transmit.Content[ Instance->Transmit.Length ] = 0;
-        Instance->Transmit.Command.Type = GSM_BC92_CommandType_None;
+        if ( ( BUFFER_Status = BUFFER_Initialize( &Instance->Transmit, Instance->TransmitContent, UTIL_SizeOf( Instance->TransmitContent ) ) ) != BUFFER_Status_Success )
+        {
+            Status = GSM_BC92_Status_Error;
+            break;
+        }
 
-        Instance->Receive.Length = 0;
-        Instance->Receive.Content[ Instance->Receive.Length ] = 0;
-        Instance->Receive.Response.Type = GSM_BC92_ResponseType_None;
+        if ( ( BUFFER_Status = BUFFER_Initialize( &Instance->Receive, Instance->ReceiveContent, UTIL_SizeOf( Instance->ReceiveContent ) ) ) != BUFFER_Status_Success )
+        {
+            Status = GSM_BC92_Status_Error;
+            break;
+        }
+
+        Instance->Command.Type = GSM_BC92_CommandType_None;
+        Instance->Response.Type = GSM_BC92_ResponseType_None;
 
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Initialize ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
@@ -5425,6 +5480,9 @@ GSM_BC92_Status_t GSM_BC92_Cycle( GSM_BC92_t BC92x )
         GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
         GSM_BC92_Process_t * Process = &Instance->Process;
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
+        GSM_BC92_Event_t Event = Instance->Event; // CAUTION: Has to copy events occurred at the early start of the cycle, so as to be cleared at the end of the cycle,
+                                                  //          which let events occurs after that for the next cycle call
+        Instance->Event &= ~Event;                //          Clear captured events
 
         if ( ( Status = GSM_BC92_Parse( BC92x ) ) != GSM_BC92_Status_Success )
         {
@@ -5444,23 +5502,43 @@ GSM_BC92_Status_t GSM_BC92_Cycle( GSM_BC92_t BC92x )
                 // FIXME Process Failure Handling
             }
         }
+
+        if ( ( Event & GSM_BC92_Event_UART_Success ) == GSM_BC92_Event_UART_Success )
+        {
+            Event &= ~GSM_BC92_Event_UART_Success;
+            GSM_Trace( "UART Success: Instance=%p, BC92x=%d", Instance, BC92x );
+            // TODO Invoke Callback
+        }
+
+        if ( ( Event & GSM_BC92_Event_UART_Error ) == GSM_BC92_Event_UART_Error )
+        {
+            Event &= ~GSM_BC92_Event_UART_Error;
+            GSM_Trace( "UART Error: Instance=%p, BC92x=%d", Instance, BC92x );
+            // TODO Invoke Callback
+        }
+
+        if ( Event )
+        {
+            GSM_Warning( "Not handled events %X: BC92x=%d", Event, BC92x );
+        }
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_DeInitialize( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
-        if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
-        {
-            break;
-        }
+
+        Status = GSM_BC92_Status_NotSupported;
     }
     while ( 0 );
+
     return Status;
 }
 
@@ -5568,581 +5646,688 @@ GSM_BC92_Status_t GSM_BC92_SetOnSocketClose( GSM_BC92_t BC92x, GSM_BC92_OnSocket
 
 GSM_BC92_Status_t GSM_BC92_Power_Off( GSM_BC92_t BC92x )
 {
+    GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
+    do
+    {
+        GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
+        Status = GSM_BC92_Status_NotSupported;
+    }
+    while ( 0 );
+
+    return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Power_On( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Power_On_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Ping( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Ping_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Display_Product_Identification_Information( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Display_Product_Identification_Information_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Set_Command_Echo_Mode( GSM_BC92_t BC92x, GSM_BC92_Argument_Set_Command_Echo_Mode_t GSM_BC92_Argument_Set_Command_Echo_Mode )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Set_Command_Echo_Mode_Execute( BC92x, GSM_BC92_Argument_Set_Command_Echo_Mode ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Store_Current_Parameters_To_User_Defined_Profile( GSM_BC92_t BC92x, GSM_BC92_Argument_Store_Current_Parameters_To_User_Defined_Profile_t GSM_BC92_Argument_Store_Current_Parameters_To_User_Defined_Profile )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Store_Current_Parameters_To_User_Defined_Profile_Execute( BC92x, GSM_BC92_Argument_Store_Current_Parameters_To_User_Defined_Profile ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Set_All_Parameters_To_Manufacturer_Defaults( GSM_BC92_t BC92x, GSM_BC92_Argument_Set_All_Parameters_To_Manufacturer_Profile_Defaults_t GSM_BC92_Argument_Set_All_Parameters_To_Manufacturer_Profile_Defaults )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d, Manufacturer_Profile=%d )", __FUNCTION__, BC92x, GSM_BC92_Argument_Set_All_Parameters_To_Manufacturer_Profile_Defaults );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Set_All_Parameters_To_Manufacturer_Defaults_Execute( BC92x, GSM_BC92_Argument_Set_All_Parameters_To_Manufacturer_Profile_Defaults ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Request_Manufacturer_Identification( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Request_Manufacturer_Identification_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Request_Model_Identification( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Request_Model_Identification_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Request_Manufacturer_Revision( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Request_Manufacturer_Revision_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Request_Product_Serial_Number( GSM_BC92_t BC92x, GSM_BC92_Argument_Request_Product_Serial_Number_t GSM_BC92_Argument_Request_Product_Serial_Number )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d, Product_Serial_Number=%d )", __FUNCTION__, BC92x, GSM_BC92_Argument_Request_Product_Serial_Number );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Request_Product_Serial_Number_Execute( BC92x, GSM_BC92_Argument_Request_Product_Serial_Number ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Report_Mobile_Termination_Error( GSM_BC92_t BC92x, GSM_BC92_Argument_Report_Mobile_Termination_Error_t GSM_BC92_Argument_Report_Mobile_Termination_Error )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d, Report_Mobile_Termination_Error=%d )", __FUNCTION__, BC92x, GSM_BC92_Argument_Report_Mobile_Termination_Error );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Report_Mobile_Termination_Error_Execute( BC92x, GSM_BC92_Argument_Report_Mobile_Termination_Error ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Extended_Error_Report( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Extended_Error_Report_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Set_TE_TA_Fixed_Local_Rate( GSM_BC92_t BC92x, GSM_BC92_Argument_Set_TE_TA_Fixed_Local_Rate_t GSM_BC92_Argument_Set_TE_TA_Fixed_Local_Rate )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d, Local_Rate=%d )", __FUNCTION__, BC92x, GSM_BC92_Argument_Set_TE_TA_Fixed_Local_Rate );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Set_TE_TA_Fixed_Local_Rate_Execute( BC92x, GSM_BC92_Argument_Set_TE_TA_Fixed_Local_Rate ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Set_TE_TA_Control_Character_Framing( GSM_BC92_t BC92x, GSM_BC92_Argument_Set_TE_TA_Control_Character_Framing_t GSM_BC92_Argument_Set_TE_TA_Control_Character_Framing )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d, Format=%d, Parity=%d )", __FUNCTION__, BC92x, GSM_BC92_Argument_Set_TE_TA_Control_Character_Framing.Format, GSM_BC92_Argument_Set_TE_TA_Control_Character_Framing.Parity );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Set_TE_TA_Control_Character_Framing_Execute( BC92x, GSM_BC92_Argument_Set_TE_TA_Control_Character_Framing ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Set_TE_TA_Local_Data_Flow_Control( GSM_BC92_t BC92x, GSM_BC92_Argument_Set_TE_TA_Local_Data_Flow_Control_t GSM_BC92_Argument_Set_TE_TA_Local_Data_Flow_Control )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d, Flow_Control_TE=%d, Flow_Control_TA=%d )", __FUNCTION__, BC92x, GSM_BC92_Argument_Set_TE_TA_Local_Data_Flow_Control.TE, GSM_BC92_Argument_Set_TE_TA_Local_Data_Flow_Control.TA );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Set_TE_TA_Local_Data_Flow_Control_Execute( BC92x, GSM_BC92_Argument_Set_TE_TA_Local_Data_Flow_Control ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Enter_PIN( GSM_BC92_t BC92x, GSM_BC92_Argument_Enter_PIN_t GSM_BC92_Argument_Enter_PIN )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d, PIN=%s )", __FUNCTION__, BC92x, GSM_BC92_Argument_Enter_PIN );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Enter_PIN_Execute( BC92x, GSM_BC92_Argument_Enter_PIN ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Request_International_Mobile_Subscriber_Identity( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Request_International_Mobile_Subscriber_Identity_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_USIM_Card_Identification( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_USIM_Card_Identification_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Signal_Quality_Report( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Signal_Quality_Report_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_GSM_Network_Registration_Status( GSM_BC92_t BC92x, GSM_BC92_Argument_GSM_Network_Registration_Status_t GSM_BC92_Argument_GSM_Network_Registration_Status )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d, Registration_Status=%d )", __FUNCTION__, BC92x, GSM_BC92_Argument_GSM_Network_Registration_Status );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_GSM_Network_Registration_Status_Execute( BC92x, GSM_BC92_Argument_GSM_Network_Registration_Status ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_GPRS_Network_Registration_Status( GSM_BC92_t BC92x, GSM_BC92_Argument_GPRS_Network_Registration_Status_t GSM_BC92_Argument_GPRS_Network_Registration_Status )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d, Registration_Status=%d )", __FUNCTION__, BC92x, GSM_BC92_Argument_GPRS_Network_Registration_Status );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_GPRS_Network_Registration_Status_Execute( BC92x, GSM_BC92_Argument_GPRS_Network_Registration_Status ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_PS_Attach_or_Detach( GSM_BC92_t BC92x, GSM_BC92_Argument_PacketSwitched_t GSM_BC92_Argument_PacketSwitched )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d, PacketSwitched=%d )", __FUNCTION__, BC92x, GSM_BC92_Argument_PacketSwitched );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_PS_Attach_or_Detach_Execute( BC92x, GSM_BC92_Argument_PacketSwitched ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Set_Default_PSD_Connection_Settings( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Set_Default_PSD_Connection_Settings_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Define_A_PDP_Context( GSM_BC92_t BC92x, GSM_BC92_Argument_PDP_Context_t GSM_BC92_Argument_PDP_Context )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d, PDP_Context=%d )", __FUNCTION__, BC92x, GSM_BC92_Argument_PDP_Context );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Define_A_PDP_Context_Execute( BC92x, GSM_BC92_Argument_PDP_Context ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
@@ -6153,30 +6338,35 @@ GSM_BC92_Status_t GSM_BC92_PDP_Context_Activation_or_Deactivation( GSM_BC92_t BC
 GSM_BC92_Status_t GSM_BC92_Show_PDP_Addresses( GSM_BC92_t BC92x, GSM_BC92_Argument_PDP_Context_t GSM_BC92_Argument_PDP_Context )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d, PDP_Address=%d )", __FUNCTION__, BC92x, GSM_BC92_Argument_PDP_Context );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Show_PDP_Addresses_Execute( BC92x, GSM_BC92_Argument_PDP_Context ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Socket_Open( GSM_BC92_t BC92x, GSM_BC92_Socket_Address_t * Address, GSM_BC92_Socket_Port_t Port )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d, Address=%s, Port=%d )", __FUNCTION__, BC92x, Address, Port );
@@ -6189,6 +6379,7 @@ GSM_BC92_Status_t GSM_BC92_Socket_Open( GSM_BC92_t BC92x, GSM_BC92_Socket_Addres
         {
             break;
         }
+
         // TODO Provide user input to the process
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Socket_Open ) ) != GSM_BC92_Status_Success )
         {
@@ -6197,10 +6388,9 @@ GSM_BC92_Status_t GSM_BC92_Socket_Open( GSM_BC92_t BC92x, GSM_BC92_Socket_Addres
 
         Instance->Argument.Address = Address;
         Instance->Argument.Port = Port;
-
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
@@ -6215,216 +6405,252 @@ GSM_BC92_Status_t GSM_BC92_Socket_Query( GSM_BC92_t BC92x, GSM_BC92_Socket_Statu
 GSM_BC92_Status_t GSM_BC92_Socket_Write( GSM_BC92_t BC92x, GSM_BC92_Data_t * Data, GSM_BC92_DataLength_t DataLength )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d, Data[%d]=%s )", __FUNCTION__, BC92x, DataLength, Data );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Socket_Write_Execute( BC92x, Data, DataLength ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Socket_Read( GSM_BC92_t BC92x, GSM_BC92_Data_t * Data, GSM_BC92_DataLength_t * DataLength )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d, Data[%d]=%p )", __FUNCTION__, BC92x, *DataLength, Data );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Socket_Read_Execute( BC92x, Data, DataLength ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Set_UE_Functionality( GSM_BC92_t BC92x, GSM_BC92_Argument_Set_UE_Functionality_t GSM_BC92_Argument_Set_UE_Functionality )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d, UE_Functionality_Level=%d, UE_Functionality_Reset=%d )", __FUNCTION__, BC92x, GSM_BC92_Argument_Set_UE_Functionality.Level, GSM_BC92_Argument_Set_UE_Functionality.Reset );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Set_UE_Functionality_Execute( BC92x, GSM_BC92_Argument_Set_UE_Functionality ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Reset_The_Module( GSM_BC92_t BC92x, GSM_BC92_Argument_Reset_The_Module_t GSM_BC92_Argument_Reset_The_Module )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d, Reset=%d )", __FUNCTION__, BC92x, GSM_BC92_Argument_Reset_The_Module );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Reset_The_Module_Execute( BC92x, GSM_BC92_Argument_Reset_The_Module ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Power_Off_The_Module( GSM_BC92_t BC92x, GSM_BC92_Argument_Power_Off_The_Module_t GSM_BC92_Argument_Power_Off_The_Module )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d, Mode=%d )", __FUNCTION__, BC92x, GSM_BC92_Argument_Power_Off_The_Module );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Power_Off_The_Module_Execute( BC92x, GSM_BC92_Argument_Power_Off_The_Module ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Return_Current_Date_and_Time( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Return_Current_Date_and_Time_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Query_Power_Supply_Voltage( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Query_Power_Supply_Voltage_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Select_SMS_Message_Format( GSM_BC92_t BC92x, GSM_BC92_Argument_Select_SMS_Message_Format_t GSM_BC92_Argument_Select_SMS_Message_Format )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d, Format=%d )", __FUNCTION__, BC92x, GSM_BC92_Argument_Select_SMS_Message_Format );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Select_SMS_Message_Format_Execute( BC92x, GSM_BC92_Argument_Select_SMS_Message_Format ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
 GSM_BC92_Status_t GSM_BC92_Send_SMS_Message( GSM_BC92_t BC92x, GSM_BC92_Argument_Send_SMS_Message_t GSM_BC92_Argument_Send_SMS_Message )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
     do
     {
         GSM_Trace( "%s( BC92x=%d, Number=%s, Content=%s )", __FUNCTION__, BC92x, GSM_BC92_Argument_Send_SMS_Message.Number, GSM_BC92_Argument_Send_SMS_Message.Content );
+
         if ( ( Status = GSM_BC92_IsReady( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
+
         if ( ( Status = GSM_BC92_Send_SMS_Message_Execute( BC92x, GSM_BC92_Argument_Send_SMS_Message ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
-        Status = GSM_BC92_Status_Success;
     }
     while ( 0 );
+
     return Status;
 }
 
