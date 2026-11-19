@@ -37,7 +37,7 @@
 #endif
 
 #ifdef DEBUG
-    // #undef DEBUG
+// #undef DEBUG
 #endif
 
 // #############################################################################
@@ -61,10 +61,10 @@
 // #### Private Macro(s) #######################################################
 // #############################################################################
 
-#define GSM_BC92_TRANSMIT_BUFFER_SIZE ( 64 )   // In bytes
+#define GSM_BC92_TRANSMIT_BUFFER_SIZE ( 1024 ) // In bytes
 #define GSM_BC92_RECEIVE_BUFFER_SIZE  ( 1024 ) // In bytes
 
-#define GSM_BC92_COMMAND_LENGTH_MAX   ( 64 )   // In bytes
+#define GSM_BC92_COMMAND_LENGTH_MAX   ( 1024 ) // In bytes
 #define GSM_BC92_RESPONSE_LENGTH_MAX  ( 1024 ) // In bytes
 
 // #############################################################################
@@ -130,6 +130,7 @@ typedef enum GSM_BC92_CommandType
     GSM_BC92_CommandType_Query_Apn_Rate_Control,
     GSM_BC92_CommandType_Set_Scrambling_Algorithm,
     GSM_BC92_CommandType_Configure_Networking_Mode,
+    GSM_BC92_CommandType_OperatorSelection,
 
     // Hardware Related Command(s)
     GSM_BC92_CommandType_Set_UE_Functionality,
@@ -288,8 +289,14 @@ typedef enum GSM_BC92_OperationType
     GSM_BC92_OperationType_Pending,
 
     // Basic Operation(s)
-    GSM_BC92_OperationType_Power_Off,
-    GSM_BC92_OperationType_Power_On,
+    GSM_BC92_OperationType_PowerOff,
+    GSM_BC92_OperationType_PowerOn,
+    GSM_BC92_OperationType_ResetEnable,
+    GSM_BC92_OperationType_ResetDisable,
+    GSM_BC92_OperationType_PowerKeyEnable,
+    GSM_BC92_OperationType_PowerKeyDisable,
+    GSM_BC92_OperationType_InterruptKeyEnable,
+    GSM_BC92_OperationType_InterruptKeyDisable,
 
     // General Operation(s)
     GSM_BC92_OperationType_Ping,
@@ -303,6 +310,7 @@ typedef enum GSM_BC92_OperationType
     GSM_BC92_OperationType_Request_Product_Serial_Number,
     GSM_BC92_OperationType_Report_Mobile_Termination_Error,
     GSM_BC92_OperationType_Extended_Error_Report,
+    GSM_BC92_OperationType_OperatorSelection,
 
     // Serial Interface Related Operation(s)
     GSM_BC92_OperationType_Set_TE_TA_Fixed_Local_Rate,
@@ -379,7 +387,8 @@ typedef enum GSM_BC92_ProcessType
     GSM_BC92_ProcessType_None = 0,
     GSM_BC92_ProcessType_Command,
     GSM_BC92_ProcessType_Initialize,
-    GSM_BC92_ProcessType_Socket_Open,
+    GSM_BC92_ProcessType_SocketOpen,
+    GSM_BC92_ProcessType_SocketWrite,
 } GSM_BC92_ProcessType_t;
 
 typedef GSM_BC92_Status_t ( *GSM_BC92_ProcessHandler_t )( GSM_BC92_t BC92x );
@@ -392,6 +401,12 @@ typedef GSM_BC92_Status_t ( *GSM_BC92_ProcessHandler_t )( GSM_BC92_t BC92x );
 typedef struct GSM_BC92_ProcessContext
 {
     GSM_BC92_Operation_t Operation; ///< Operation
+
+    struct
+    {
+        GSM_Address_t Address;
+        GSM_Port_t Port;
+    } Argument;
 } GSM_BC92_ProcessContext_t;
 
 typedef struct GSM_BC92_Process
@@ -440,12 +455,6 @@ typedef struct GSM_BC92_Instance
     GSM_BC92_OnSocketOpen_t OnSocketOpen;
     GSM_BC92_OnSocketClose_t OnSocketClose;
 
-    struct
-    {
-        GSM_Address_t Address;
-        GSM_Port_t Port;
-    } Argument;
-
 } GSM_BC92_Instance_t;
 
 typedef struct GSM_BC92_Context
@@ -458,22 +467,41 @@ typedef struct GSM_BC92_Context
 // #### Private Method(s) Prototype ############################################
 // #############################################################################
 
-static GSM_BC92_Status_t GSM_BC92_Process_Socket_Open_Handler( GSM_BC92_t BC92x );
+static GSM_BC92_Status_t GSM_BC92_SetProcess( GSM_BC92_t BC92x, GSM_BC92_ProcessType_t ProcessType );
 
-static GSM_BC92_Status_t GSM_BC92_Process_Initialize_Handler( GSM_BC92_t BC92x );
+static GSM_BC92_Status_t GSM_BC92_ProcessCommand( GSM_BC92_t BC92x );
+static GSM_BC92_Status_t GSM_BC92_ProcessInitialize( GSM_BC92_t BC92x );
+static GSM_BC92_Status_t GSM_BC92_ProcessSocketOpen( GSM_BC92_t BC92x );
 
-static GSM_BC92_Status_t GSM_BC92_Process_Command_Handler( GSM_BC92_t BC92x );
+static GSM_BC92_Status_t GSM_BC92_OperationPowerOffExecute( GSM_BC92_t BC92x );
+static GSM_BC92_Status_t GSM_BC92_OperationPowerOffResolve( GSM_BC92_t BC92x );
 
-static GSM_BC92_Status_t GSM_BC92_Process_Set( GSM_BC92_t BC92x, GSM_BC92_ProcessType_t ProcessType );
+static GSM_BC92_Status_t GSM_BC92_OperationPowerOnExecute( GSM_BC92_t BC92x );
+static GSM_BC92_Status_t GSM_BC92_OperationPowerOnResolve( GSM_BC92_t BC92x );
 
-static GSM_BC92_Status_t GSM_BC92_Power_Off_Handler( GSM_BC92_t BC92x );
-static GSM_BC92_Status_t GSM_BC92_Power_Off_Execute( GSM_BC92_t BC92x );
+static GSM_BC92_Status_t GSM_BC92_OperationResetEnableExecute( GSM_BC92_t BC92x );
+static GSM_BC92_Status_t GSM_BC92_OperationResetEnableResolve( GSM_BC92_t BC92x );
 
-static GSM_BC92_Status_t GSM_BC92_Power_On_Handler( GSM_BC92_t BC92x );
-static GSM_BC92_Status_t GSM_BC92_Power_On_Execute( GSM_BC92_t BC92x );
+static GSM_BC92_Status_t GSM_BC92_OperationResetDisableExecute( GSM_BC92_t BC92x );
+static GSM_BC92_Status_t GSM_BC92_OperationResetDisableResolve( GSM_BC92_t BC92x );
+
+static GSM_BC92_Status_t GSM_BC92_OperationPowerKeyEnableExecute( GSM_BC92_t BC92x );
+static GSM_BC92_Status_t GSM_BC92_OperationPowerKeyEnableResolve( GSM_BC92_t BC92x );
+
+static GSM_BC92_Status_t GSM_BC92_OperationPowerKeyDisableExecute( GSM_BC92_t BC92x );
+static GSM_BC92_Status_t GSM_BC92_OperationPowerKeyDisableResolve( GSM_BC92_t BC92x );
+
+static GSM_BC92_Status_t GSM_BC92_OperationInterruptKeyEnableExecute( GSM_BC92_t BC92x );
+static GSM_BC92_Status_t GSM_BC92_OperationInterruptKeyEnableResolve( GSM_BC92_t BC92x );
+
+static GSM_BC92_Status_t GSM_BC92_OperationInterruptKeyDisableExecute( GSM_BC92_t BC92x );
+static GSM_BC92_Status_t GSM_BC92_OperationInterruptKeyDisableResolve( GSM_BC92_t BC92x );
 
 static GSM_BC92_Status_t GSM_BC92_Ping_Handler( GSM_BC92_t BC92x );
 static GSM_BC92_Status_t GSM_BC92_Ping_Execute( GSM_BC92_t BC92x );
+
+static GSM_BC92_Status_t GSM_BC92_OperationOperatorSelectionExecute( GSM_BC92_t BC92x );
+static GSM_BC92_Status_t GSM_BC92_OperationOperatorSelectionResolve( GSM_BC92_t BC92x );
 
 static GSM_BC92_Status_t GSM_BC92_Display_Product_Identification_Information_Handler( GSM_BC92_t BC92x );
 static GSM_BC92_Status_t GSM_BC92_Display_Product_Identification_Information_Execute( GSM_BC92_t BC92x );
@@ -607,7 +635,74 @@ static GSM_BC92_Context_t GSM_BC92_Context;
 // #### Private Method(s) ######################################################
 // #############################################################################
 
-static GSM_BC92_Status_t GSM_BC92_Process_Socket_Open_Handler( GSM_BC92_t BC92x )
+static GSM_BC92_Status_t GSM_BC92_SetProcess( GSM_BC92_t BC92x, GSM_BC92_ProcessType_t ProcessType )
+{
+    GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
+    do
+    {
+        GSM_Trace( "%s( BC92x=%d, Process_Type=%d )", __FUNCTION__, BC92x, ProcessType );
+
+        GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
+        GSM_BC92_Process_t * Process = &Instance->Process;
+        GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
+
+        switch ( ProcessType )
+        {
+            case GSM_BC92_ProcessType_None:
+                Process->Handler = NULL;
+                break;
+
+            case GSM_BC92_ProcessType_Command:
+                Process->Handler = GSM_BC92_ProcessCommand;
+                break;
+
+            case GSM_BC92_ProcessType_Initialize:
+                Process->Handler = GSM_BC92_ProcessInitialize;
+                break;
+
+            case GSM_BC92_ProcessType_SocketOpen:
+                Process->Handler = GSM_BC92_ProcessSocketOpen;
+                break;
+
+            default:
+                GSM_Warning( "%s Not Handled Type %d", __FUNCTION__, ProcessType );
+                Status = GSM_BC92_Status_NotSupported;
+                break;
+        }
+        if ( Status != GSM_BC92_Status_Success )
+        {
+            break;
+        }
+
+        Process->Type = ProcessType;
+        Process->Status = GSM_BC92_Status_Success;
+
+        Operation->Handler = NULL;
+        Operation->Status = GSM_BC92_Status_Success;
+        Operation->Timeout = GSM_BC92_Context.Timestamp;
+
+        switch ( ProcessType )
+        {
+            case GSM_BC92_ProcessType_Command:
+                // Externally Handled Operation
+                break;
+
+            case GSM_BC92_ProcessType_None:
+                Operation->Type = GSM_BC92_OperationType_None;
+                break;
+
+            default:
+                Operation->Type = GSM_BC92_OperationType_Pending;
+                break;
+        }
+    }
+    while ( 0 );
+
+    return Status;
+}
+
+static GSM_BC92_Status_t GSM_BC92_ProcessCommand( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
 
@@ -619,9 +714,9 @@ static GSM_BC92_Status_t GSM_BC92_Process_Socket_Open_Handler( GSM_BC92_t BC92x 
         GSM_BC92_Process_t * Process = &Instance->Process;
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        if ( Process->Type != GSM_BC92_ProcessType_Socket_Open )
+        if ( Process->Type != GSM_BC92_ProcessType_Command )
         {
-            GSM_Error( "%s Got %d Expected %d", __FUNCTION__, Process->Type, GSM_BC92_ProcessType_Socket_Open );
+            GSM_Error( "%s Got %d Expected %d", __FUNCTION__, Process->Type, GSM_BC92_ProcessType_Command );
             Status = GSM_BC92_Status_Error;
             break;
         }
@@ -641,24 +736,13 @@ static GSM_BC92_Status_t GSM_BC92_Process_Socket_Open_Handler( GSM_BC92_t BC92x 
         switch ( Operation->Type )
         {
             case GSM_BC92_OperationType_Pending:
-                Operation->Status = GSM_BC92_PDP_Context_Activation_or_Deactivation_Execute( BC92x, GSM_BC92_Argument_PDP_Context_State_Activate );
-                break;
-
-            case GSM_BC92_OperationType_PDP_Context_Activation_Or_Deactivation:
-                Operation->Status = GSM_BC92_Socket_Open_Execute( BC92x, Instance->Argument.Address, Instance->Argument.Port );
-                break;
-
-            case GSM_BC92_OperationType_Open_A_Socket:
-                Operation->Type = GSM_BC92_OperationType_None;
-                break;
-
             case GSM_BC92_OperationType_None:
             default:
                 if ( Instance->OnComplete.Callback != NULL )
                 {
                     Instance->OnComplete.Callback( BC92x, Process->Status, Instance->OnComplete.Context );
                 }
-                Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_None );
+                Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_None );
                 break;
         }
     }
@@ -667,7 +751,7 @@ static GSM_BC92_Status_t GSM_BC92_Process_Socket_Open_Handler( GSM_BC92_t BC92x 
     return Status;
 }
 
-static GSM_BC92_Status_t GSM_BC92_Process_Initialize_Handler( GSM_BC92_t BC92x )
+static GSM_BC92_Status_t GSM_BC92_ProcessInitialize( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
 
@@ -701,10 +785,36 @@ static GSM_BC92_Status_t GSM_BC92_Process_Initialize_Handler( GSM_BC92_t BC92x )
         switch ( Operation->Type )
         {
             case GSM_BC92_OperationType_Pending:
-                Operation->Status = GSM_BC92_Power_On_Execute( BC92x );
+                Operation->Status = GSM_BC92_OperationPowerOffExecute( BC92x );
                 break;
 
-            case GSM_BC92_OperationType_Power_On:
+            case GSM_BC92_OperationType_PowerOff:
+                Operation->Status = GSM_BC92_OperationResetEnableExecute( BC92x );
+                break;
+
+            case GSM_BC92_OperationType_ResetEnable:
+                Operation->Status = GSM_BC92_OperationPowerOnExecute( BC92x );
+                break;
+
+            case GSM_BC92_OperationType_PowerOn:
+                Operation->Status = GSM_BC92_OperationResetDisableExecute( BC92x );
+                break;
+
+            case GSM_BC92_OperationType_ResetDisable:
+                //                Operation->Status = GSM_BC92_OperationInterruptKeyEnableExecute( BC92x );
+                //                break;
+                //
+                //            case GSM_BC92_OperationType_InterruptKeyEnable:
+                //                Operation->Status = GSM_BC92_OperationPowerKeyEnableExecute( BC92x );
+                //                break;
+                //
+                //            case GSM_BC92_OperationType_PowerKeyEnable:
+                //                Operation->Status = GSM_BC92_OperationPowerKeyDisableExecute( BC92x );
+                //                break;
+                //
+                //            case GSM_BC92_OperationType_PowerKeyDisable:
+                // TODO On power on, active baud-rate shall be detected dynamically then reconfigured to a desired baud-rate
+                //      Then perform a second reset and continue by the desired baud-rate
                 //        Operation->Status = GSM_BC92_Ping_Execute( BC92x );
                 //        break;
                 //      case GSM_BC92_OperationType_Ping:
@@ -830,7 +940,7 @@ static GSM_BC92_Status_t GSM_BC92_Process_Initialize_Handler( GSM_BC92_t BC92x )
                 {
                     Instance->OnComplete.Callback( BC92x, Process->Status, Instance->OnComplete.Context );
                 }
-                Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_None );
+                Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_None );
                 break;
         }
     }
@@ -839,7 +949,7 @@ static GSM_BC92_Status_t GSM_BC92_Process_Initialize_Handler( GSM_BC92_t BC92x )
     return Status;
 }
 
-static GSM_BC92_Status_t GSM_BC92_Process_Command_Handler( GSM_BC92_t BC92x )
+static GSM_BC92_Status_t GSM_BC92_ProcessSocketOpen( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
 
@@ -851,9 +961,9 @@ static GSM_BC92_Status_t GSM_BC92_Process_Command_Handler( GSM_BC92_t BC92x )
         GSM_BC92_Process_t * Process = &Instance->Process;
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        if ( Process->Type != GSM_BC92_ProcessType_Command )
+        if ( Process->Type != GSM_BC92_ProcessType_SocketOpen )
         {
-            GSM_Error( "%s Got %d Expected %d", __FUNCTION__, Process->Type, GSM_BC92_ProcessType_Command );
+            GSM_Error( "%s Got %d Expected %d", __FUNCTION__, Process->Type, GSM_BC92_ProcessType_SocketOpen );
             Status = GSM_BC92_Status_Error;
             break;
         }
@@ -873,13 +983,24 @@ static GSM_BC92_Status_t GSM_BC92_Process_Command_Handler( GSM_BC92_t BC92x )
         switch ( Operation->Type )
         {
             case GSM_BC92_OperationType_Pending:
+                Operation->Status = GSM_BC92_PDP_Context_Activation_or_Deactivation_Execute( BC92x, GSM_BC92_Argument_PDP_Context_State_Activate );
+                break;
+
+            case GSM_BC92_OperationType_PDP_Context_Activation_Or_Deactivation:
+                Operation->Status = GSM_BC92_Socket_Open_Execute( BC92x, Process->Context.Argument.Address, Process->Context.Argument.Port );
+                break;
+
+            case GSM_BC92_OperationType_Open_A_Socket:
+                Operation->Type = GSM_BC92_OperationType_None;
+                break;
+
             case GSM_BC92_OperationType_None:
             default:
                 if ( Instance->OnComplete.Callback != NULL )
                 {
                     Instance->OnComplete.Callback( BC92x, Process->Status, Instance->OnComplete.Context );
                 }
-                Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_None );
+                Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_None );
                 break;
         }
     }
@@ -888,74 +1009,37 @@ static GSM_BC92_Status_t GSM_BC92_Process_Command_Handler( GSM_BC92_t BC92x )
     return Status;
 }
 
-static GSM_BC92_Status_t GSM_BC92_Process_Set( GSM_BC92_t BC92x, GSM_BC92_ProcessType_t ProcessType )
+static GSM_BC92_Status_t GSM_BC92_OperationPowerOffExecute( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
 
     do
     {
-        GSM_Trace( "%s( BC92x=%d, Process_Type=%d )", __FUNCTION__, BC92x, ProcessType );
+        GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
 
         GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
         GSM_BC92_Process_t * Process = &Instance->Process;
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        switch ( ProcessType )
+        Operation->Context.IsPGood = true;
+        if ( GPIO_Write( Instance->PowerEnable, GPIO_Value_Low ) != GPIO_Status_Success )
         {
-            case GSM_BC92_ProcessType_None:
-                Process->Handler = NULL;
-                break;
-
-            case GSM_BC92_ProcessType_Command:
-                Process->Handler = GSM_BC92_Process_Command_Handler;
-                break;
-
-            case GSM_BC92_ProcessType_Initialize:
-                Process->Handler = GSM_BC92_Process_Initialize_Handler;
-                break;
-
-            case GSM_BC92_ProcessType_Socket_Open:
-                Process->Handler = GSM_BC92_Process_Socket_Open_Handler;
-                break;
-
-            default:
-                GSM_Warning( "%s Not Handled Type %d", __FUNCTION__, ProcessType );
-                Status = GSM_BC92_Status_NotSupported;
-                break;
-        }
-        if ( Status != GSM_BC92_Status_Success )
-        {
+            Status = GSM_BC92_Status_Error;
             break;
         }
 
-        Process->Type = ProcessType;
-        Process->Status = GSM_BC92_Status_Success;
-
-        Operation->Handler = NULL;
+        Operation->Type = GSM_BC92_OperationType_PowerOff;
+        Operation->Handler = GSM_BC92_OperationPowerOffResolve;
         Operation->Status = GSM_BC92_Status_Success;
         Operation->Timeout = GSM_BC92_Context.Timestamp;
-
-        switch ( ProcessType )
-        {
-            case GSM_BC92_ProcessType_Command:
-                // Externally Handled Operation
-                break;
-
-            case GSM_BC92_ProcessType_None:
-                Operation->Type = GSM_BC92_OperationType_None;
-                break;
-
-            default:
-                Operation->Type = GSM_BC92_OperationType_Pending;
-                break;
-        }
+        GSM_BC92_Delay( BC92x, 5 );
     }
     while ( 0 );
 
     return Status;
 }
 
-static GSM_BC92_Status_t GSM_BC92_Power_Off_Handler( GSM_BC92_t BC92x )
+static GSM_BC92_Status_t GSM_BC92_OperationPowerOffResolve( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
     TIM_Status_t TIM_Status = TIM_Status_Success;
@@ -968,11 +1052,32 @@ static GSM_BC92_Status_t GSM_BC92_Power_Off_Handler( GSM_BC92_t BC92x )
         GSM_BC92_Process_t * Process = &Instance->Process;
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        if ( Operation->Type != GSM_BC92_OperationType_Power_Off )
+        if ( Operation->Type != GSM_BC92_OperationType_PowerOff )
         {
-            GSM_Error( "%s Got %d Expected %d", __FUNCTION__, Operation->Type, GSM_BC92_OperationType_Power_Off );
+            GSM_Error( "%s Got %d Expected %d", __FUNCTION__, Operation->Type, GSM_BC92_OperationType_PowerOff );
             Status = GSM_BC92_Status_Error;
             break;
+        }
+
+        GPIO_Value_t GPIO_Value = GPIO_Value_High;
+        if ( GPIO_Read( Instance->PowerGood, &GPIO_Value ) == GPIO_Status_Success )
+        {
+            switch ( GPIO_Value )
+            {
+                case GPIO_Value_Low:
+                    if ( Operation->Context.IsPGood )
+                    {
+                        Operation->Context.IsPGood = false;
+                        GSM_Debug( "PGOOD Down" );
+                    }
+                    break;
+
+                case GPIO_Value_High:
+                    break;
+
+                default:
+                    break;
+            }
         }
 
         if ( ( TIM_Status = TIM_IsExpiredTimestamp( GSM_TIM, &Operation->Timeout ) ) == TIM_Status_Success )
@@ -1000,7 +1105,7 @@ static GSM_BC92_Status_t GSM_BC92_Power_Off_Handler( GSM_BC92_t BC92x )
     return Status;
 }
 
-static GSM_BC92_Status_t GSM_BC92_Power_Off_Execute( GSM_BC92_t BC92x )
+static GSM_BC92_Status_t GSM_BC92_OperationPowerOnExecute( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
 
@@ -1012,20 +1117,25 @@ static GSM_BC92_Status_t GSM_BC92_Power_Off_Execute( GSM_BC92_t BC92x )
         GSM_BC92_Process_t * Process = &Instance->Process;
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        GSM_Debug( "Power Off" );
-        // TODO GPIO Operation(s)
-        Operation->Type = GSM_BC92_OperationType_Power_Off;
-        Operation->Handler = GSM_BC92_Power_Off_Handler;
+        Operation->Context.IsPGood = false;
+        if ( GPIO_Write( Instance->PowerEnable, GPIO_Value_High ) != GPIO_Status_Success )
+        {
+            Status = GSM_BC92_Status_Error;
+            break;
+        }
+
+        Operation->Type = GSM_BC92_OperationType_PowerOn;
+        Operation->Handler = GSM_BC92_OperationPowerOnResolve;
         Operation->Status = GSM_BC92_Status_Success;
         Operation->Timeout = GSM_BC92_Context.Timestamp;
-        GSM_BC92_Delay( BC92x, 3 );
+        GSM_BC92_Delay( BC92x, 5 );
     }
     while ( 0 );
 
     return Status;
 }
 
-static GSM_BC92_Status_t GSM_BC92_Power_On_Handler( GSM_BC92_t BC92x )
+static GSM_BC92_Status_t GSM_BC92_OperationPowerOnResolve( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
     TIM_Status_t TIM_Status = TIM_Status_Success;
@@ -1038,9 +1148,9 @@ static GSM_BC92_Status_t GSM_BC92_Power_On_Handler( GSM_BC92_t BC92x )
         GSM_BC92_Process_t * Process = &Instance->Process;
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        if ( Operation->Type != GSM_BC92_OperationType_Power_On )
+        if ( Operation->Type != GSM_BC92_OperationType_PowerOn )
         {
-            GSM_Error( "%s Got %d Expected %d", __FUNCTION__, Operation->Type, GSM_BC92_OperationType_Power_On );
+            GSM_Error( "%s Got %d Expected %d", __FUNCTION__, Operation->Type, GSM_BC92_OperationType_PowerOn );
             Status = GSM_BC92_Status_Error;
             break;
         }
@@ -1057,7 +1167,7 @@ static GSM_BC92_Status_t GSM_BC92_Power_On_Handler( GSM_BC92_t BC92x )
                     if ( !Operation->Context.IsPGood )
                     {
                         Operation->Context.IsPGood = true;
-                        GSM_Debug( "PGOOD Detected" );
+                        GSM_Debug( "PGOOD Up" );
                     }
                     break;
 
@@ -1098,7 +1208,7 @@ static GSM_BC92_Status_t GSM_BC92_Power_On_Handler( GSM_BC92_t BC92x )
     return Status;
 }
 
-static GSM_BC92_Status_t GSM_BC92_Power_On_Execute( GSM_BC92_t BC92x )
+static GSM_BC92_Status_t GSM_BC92_OperationResetEnableExecute( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
 
@@ -1110,12 +1220,80 @@ static GSM_BC92_Status_t GSM_BC92_Power_On_Execute( GSM_BC92_t BC92x )
         GSM_BC92_Process_t * Process = &Instance->Process;
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        Operation->Context.IsPGood = false;
-        if ( GPIO_Write( Instance->PowerEnable, GPIO_Value_High ) != GPIO_Status_Success )
+        if ( GPIO_Write( Instance->Reset, GPIO_Value_Low ) != GPIO_Status_Success )
         {
             Status = GSM_BC92_Status_Error;
             break;
         }
+
+        Operation->Type = GSM_BC92_OperationType_ResetEnable;
+        Operation->Handler = GSM_BC92_OperationResetEnableResolve;
+        Operation->Status = GSM_BC92_Status_Success;
+        Operation->Timeout = GSM_BC92_Context.Timestamp;
+        GSM_BC92_Delay( BC92x, 5 );
+    }
+    while ( 0 );
+
+    return Status;
+}
+
+static GSM_BC92_Status_t GSM_BC92_OperationResetEnableResolve( GSM_BC92_t BC92x )
+{
+    GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+    TIM_Status_t TIM_Status = TIM_Status_Success;
+
+    do
+    {
+        GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
+        GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
+        GSM_BC92_Process_t * Process = &Instance->Process;
+        GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
+
+        if ( Operation->Type != GSM_BC92_OperationType_ResetEnable )
+        {
+            GSM_Error( "%s Got %d Expected %d", __FUNCTION__, Operation->Type, GSM_BC92_OperationType_ResetEnable );
+            Status = GSM_BC92_Status_Error;
+            break;
+        }
+
+        if ( ( TIM_Status = TIM_IsExpiredTimestamp( GSM_TIM, &Operation->Timeout ) ) == TIM_Status_Success )
+        {
+            Operation->Handler = NULL;
+            Operation->Status = GSM_BC92_Status_Success; // Considered as `GSM_BC92_Status_Success` not as `GSM_BC92_Status_Timeout` intentionally as this operation is GPIO operation
+        }
+        else
+        {
+            switch ( Instance->Response.Type )
+            {
+                case GSM_BC92_ResponseType_Unknown:
+                    // Solicited Response(s)
+                    // Unsolicited Response(s)
+                    break;
+
+                case GSM_BC92_ResponseType_None:
+                default:
+                    // No or Unsolicited Response(s)
+                    break;
+            }
+        }
+    }
+    while ( 0 );
+
+    return Status;
+}
+
+static GSM_BC92_Status_t GSM_BC92_OperationResetDisableExecute( GSM_BC92_t BC92x )
+{
+    GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
+    do
+    {
+        GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
+        GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
+        GSM_BC92_Process_t * Process = &Instance->Process;
+        GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
         if ( GPIO_Write( Instance->Reset, GPIO_Value_High ) != GPIO_Status_Success )
         {
@@ -1123,17 +1301,363 @@ static GSM_BC92_Status_t GSM_BC92_Power_On_Execute( GSM_BC92_t BC92x )
             break;
         }
 
+        Operation->Type = GSM_BC92_OperationType_ResetDisable;
+        Operation->Handler = GSM_BC92_OperationResetDisableResolve;
+        Operation->Status = GSM_BC92_Status_Success;
+        Operation->Timeout = GSM_BC92_Context.Timestamp;
+        GSM_BC92_Delay( BC92x, 5 );
+    }
+    while ( 0 );
+
+    return Status;
+}
+
+static GSM_BC92_Status_t GSM_BC92_OperationResetDisableResolve( GSM_BC92_t BC92x )
+{
+    GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+    TIM_Status_t TIM_Status = TIM_Status_Success;
+
+    do
+    {
+        GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
+        GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
+        GSM_BC92_Process_t * Process = &Instance->Process;
+        GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
+
+        if ( Operation->Type != GSM_BC92_OperationType_ResetDisable )
+        {
+            GSM_Error( "%s Got %d Expected %d", __FUNCTION__, Operation->Type, GSM_BC92_OperationType_ResetDisable );
+            Status = GSM_BC92_Status_Error;
+            break;
+        }
+
+        if ( ( TIM_Status = TIM_IsExpiredTimestamp( GSM_TIM, &Operation->Timeout ) ) == TIM_Status_Success )
+        {
+            Operation->Handler = NULL;
+            Operation->Status = GSM_BC92_Status_Success; // Considered as `GSM_BC92_Status_Success` not as `GSM_BC92_Status_Timeout` intentionally as this operation is GPIO operation
+        }
+        else
+        {
+            switch ( Instance->Response.Type )
+            {
+                case GSM_BC92_ResponseType_Unknown:
+                    // Solicited Response(s)
+                    if ( memcmp( Instance->Response.Value, "RDY", UTIL_SizeOfWithoutNull( "RDY" ) ) == 0 )
+                    {
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ready;
+                        Operation->Handler = NULL;
+                        Operation->Status = GSM_BC92_Status_Success;
+                    }
+                    // Unsolicited Response(s)
+                    break;
+
+                case GSM_BC92_ResponseType_None:
+                default:
+                    // No or Unsolicited Response(s)
+                    break;
+            }
+        }
+    }
+    while ( 0 );
+
+    return Status;
+}
+
+static GSM_BC92_Status_t GSM_BC92_OperationPowerKeyEnableExecute( GSM_BC92_t BC92x )
+{
+    GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
+    do
+    {
+        GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
+        GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
+        GSM_BC92_Process_t * Process = &Instance->Process;
+        GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
+
+        if ( GPIO_Write( Instance->PowerKey, GPIO_Value_Low ) != GPIO_Status_Success )
+        {
+            Status = GSM_BC92_Status_Error;
+            break;
+        }
+
+        Operation->Type = GSM_BC92_OperationType_PowerKeyEnable;
+        Operation->Handler = GSM_BC92_OperationPowerKeyEnableResolve;
+        Operation->Status = GSM_BC92_Status_Success;
+        Operation->Timeout = GSM_BC92_Context.Timestamp;
+        GSM_BC92_Delay( BC92x, 5 );
+    }
+    while ( 0 );
+
+    return Status;
+}
+
+static GSM_BC92_Status_t GSM_BC92_OperationPowerKeyEnableResolve( GSM_BC92_t BC92x )
+{
+    GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+    TIM_Status_t TIM_Status = TIM_Status_Success;
+
+    do
+    {
+        GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
+        GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
+        GSM_BC92_Process_t * Process = &Instance->Process;
+        GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
+
+        if ( Operation->Type != GSM_BC92_OperationType_PowerKeyEnable )
+        {
+            GSM_Error( "%s Got %d Expected %d", __FUNCTION__, Operation->Type, GSM_BC92_OperationType_PowerKeyEnable );
+            Status = GSM_BC92_Status_Error;
+            break;
+        }
+
+        if ( ( TIM_Status = TIM_IsExpiredTimestamp( GSM_TIM, &Operation->Timeout ) ) == TIM_Status_Success )
+        {
+            Operation->Handler = NULL;
+            Operation->Status = GSM_BC92_Status_Success; // Considered as `GSM_BC92_Status_Success` not as `GSM_BC92_Status_Timeout` intentionally as this operation is GPIO operation
+        }
+        else
+        {
+            switch ( Instance->Response.Type )
+            {
+                case GSM_BC92_ResponseType_Unknown:
+                    // Solicited Response(s)
+                    // Unsolicited Response(s)
+                    break;
+
+                case GSM_BC92_ResponseType_None:
+                default:
+                    // No or Unsolicited Response(s)
+                    break;
+            }
+        }
+    }
+    while ( 0 );
+
+    return Status;
+}
+
+static GSM_BC92_Status_t GSM_BC92_OperationPowerKeyDisableExecute( GSM_BC92_t BC92x )
+{
+    GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
+    do
+    {
+        GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
+        GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
+        GSM_BC92_Process_t * Process = &Instance->Process;
+        GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
+
         if ( GPIO_Write( Instance->PowerKey, GPIO_Value_High ) != GPIO_Status_Success )
         {
             Status = GSM_BC92_Status_Error;
             break;
         }
 
-        Operation->Type = GSM_BC92_OperationType_Power_On;
-        Operation->Handler = GSM_BC92_Power_On_Handler;
+        Operation->Type = GSM_BC92_OperationType_PowerKeyDisable;
+        Operation->Handler = GSM_BC92_OperationPowerKeyDisableResolve;
+        Operation->Status = GSM_BC92_Status_Success;
+        Operation->Timeout = GSM_BC92_Context.Timestamp;
+        GSM_BC92_Delay( BC92x, 1 );
+    }
+    while ( 0 );
+
+    return Status;
+}
+
+static GSM_BC92_Status_t GSM_BC92_OperationPowerKeyDisableResolve( GSM_BC92_t BC92x )
+{
+    GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+    TIM_Status_t TIM_Status = TIM_Status_Success;
+
+    do
+    {
+        GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
+        GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
+        GSM_BC92_Process_t * Process = &Instance->Process;
+        GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
+
+        if ( Operation->Type != GSM_BC92_OperationType_PowerKeyDisable )
+        {
+            GSM_Error( "%s Got %d Expected %d", __FUNCTION__, Operation->Type, GSM_BC92_OperationType_PowerKeyDisable );
+            Status = GSM_BC92_Status_Error;
+            break;
+        }
+
+        if ( ( TIM_Status = TIM_IsExpiredTimestamp( GSM_TIM, &Operation->Timeout ) ) == TIM_Status_Success )
+        {
+            Operation->Handler = NULL;
+            Operation->Status = GSM_BC92_Status_Success; // Considered as `GSM_BC92_Status_Success` not as `GSM_BC92_Status_Timeout` intentionally as this operation is GPIO operation
+        }
+        else
+        {
+            switch ( Instance->Response.Type )
+            {
+                case GSM_BC92_ResponseType_Unknown:
+                    // Solicited Response(s)
+                    // Unsolicited Response(s)
+                    break;
+
+                case GSM_BC92_ResponseType_None:
+                default:
+                    // No or Unsolicited Response(s)
+                    break;
+            }
+        }
+    }
+    while ( 0 );
+
+    return Status;
+}
+
+static GSM_BC92_Status_t GSM_BC92_OperationInterruptKeyEnableExecute( GSM_BC92_t BC92x )
+{
+    GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
+    do
+    {
+        GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
+        GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
+        GSM_BC92_Process_t * Process = &Instance->Process;
+        GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
+
+        if ( GPIO_Write( Instance->Interrupt, GPIO_Value_Low ) != GPIO_Status_Success )
+        {
+            Status = GSM_BC92_Status_Error;
+            break;
+        }
+
+        Operation->Type = GSM_BC92_OperationType_InterruptKeyEnable;
+        Operation->Handler = GSM_BC92_OperationInterruptKeyEnableResolve;
         Operation->Status = GSM_BC92_Status_Success;
         Operation->Timeout = GSM_BC92_Context.Timestamp;
         GSM_BC92_Delay( BC92x, 5 );
+    }
+    while ( 0 );
+
+    return Status;
+}
+
+static GSM_BC92_Status_t GSM_BC92_OperationInterruptKeyEnableResolve( GSM_BC92_t BC92x )
+{
+    GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+    TIM_Status_t TIM_Status = TIM_Status_Success;
+
+    do
+    {
+        GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
+        GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
+        GSM_BC92_Process_t * Process = &Instance->Process;
+        GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
+
+        if ( Operation->Type != GSM_BC92_OperationType_InterruptKeyEnable )
+        {
+            GSM_Error( "%s Got %d Expected %d", __FUNCTION__, Operation->Type, GSM_BC92_OperationType_InterruptKeyEnable );
+            Status = GSM_BC92_Status_Error;
+            break;
+        }
+
+        if ( ( TIM_Status = TIM_IsExpiredTimestamp( GSM_TIM, &Operation->Timeout ) ) == TIM_Status_Success )
+        {
+            Operation->Handler = NULL;
+            Operation->Status = GSM_BC92_Status_Success; // Considered as `GSM_BC92_Status_Success` not as `GSM_BC92_Status_Timeout` intentionally as this operation is GPIO operation
+        }
+        else
+        {
+            switch ( Instance->Response.Type )
+            {
+                case GSM_BC92_ResponseType_Unknown:
+                    // Solicited Response(s)
+                    // Unsolicited Response(s)
+                    break;
+
+                case GSM_BC92_ResponseType_None:
+                default:
+                    // No or Unsolicited Response(s)
+                    break;
+            }
+        }
+    }
+    while ( 0 );
+
+    return Status;
+}
+
+static GSM_BC92_Status_t GSM_BC92_OperationInterruptKeyDisableExecute( GSM_BC92_t BC92x )
+{
+    GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
+    do
+    {
+        GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
+        GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
+        GSM_BC92_Process_t * Process = &Instance->Process;
+        GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
+
+        if ( GPIO_Write( Instance->Interrupt, GPIO_Value_High ) != GPIO_Status_Success )
+        {
+            Status = GSM_BC92_Status_Error;
+            break;
+        }
+
+        Operation->Type = GSM_BC92_OperationType_InterruptKeyDisable;
+        Operation->Handler = GSM_BC92_OperationInterruptKeyDisableResolve;
+        Operation->Status = GSM_BC92_Status_Success;
+        Operation->Timeout = GSM_BC92_Context.Timestamp;
+        GSM_BC92_Delay( BC92x, 3 );
+    }
+    while ( 0 );
+
+    return Status;
+}
+
+static GSM_BC92_Status_t GSM_BC92_OperationInterruptKeyDisableResolve( GSM_BC92_t BC92x )
+{
+    GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+    TIM_Status_t TIM_Status = TIM_Status_Success;
+
+    do
+    {
+        GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
+        GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
+        GSM_BC92_Process_t * Process = &Instance->Process;
+        GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
+
+        if ( Operation->Type != GSM_BC92_OperationType_InterruptKeyDisable )
+        {
+            GSM_Error( "%s Got %d Expected %d", __FUNCTION__, Operation->Type, GSM_BC92_OperationType_InterruptKeyDisable );
+            Status = GSM_BC92_Status_Error;
+            break;
+        }
+
+        if ( ( TIM_Status = TIM_IsExpiredTimestamp( GSM_TIM, &Operation->Timeout ) ) == TIM_Status_Success )
+        {
+            Operation->Handler = NULL;
+            Operation->Status = GSM_BC92_Status_Success; // Considered as `GSM_BC92_Status_Success` not as `GSM_BC92_Status_Timeout` intentionally as this operation is GPIO operation
+        }
+        else
+        {
+            switch ( Instance->Response.Type )
+            {
+                case GSM_BC92_ResponseType_Unknown:
+                    // Solicited Response(s)
+                    // Unsolicited Response(s)
+                    break;
+
+                case GSM_BC92_ResponseType_None:
+                default:
+                    // No or Unsolicited Response(s)
+                    break;
+            }
+        }
     }
     while ( 0 );
 
@@ -1216,12 +1740,8 @@ static GSM_BC92_Status_t GSM_BC92_Ping_Execute( GSM_BC92_t BC92x )
         GSM_BC92_Process_t * Process = &Instance->Process;
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        if ( ( BUFFER_Status = BUFFER_PushMemoryBack( &Instance->Transmit, ( uint8_t * ) "", UTIL_SizeOfWithoutNull( "" ) ) ) != BUFFER_Status_Success )
-        {
-            Status = GSM_BC92_Status_Error;
-            break;
-        }
-
+        const char command[] = "";
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s", command );
         Instance->Command.Type = GSM_BC92_CommandType_Ping;
         if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
         {
@@ -1233,6 +1753,100 @@ static GSM_BC92_Status_t GSM_BC92_Ping_Execute( GSM_BC92_t BC92x )
         Operation->Status = GSM_BC92_Status_Success;
         Operation->Timeout = GSM_BC92_Context.Timestamp;
         GSM_BC92_Delay( BC92x, 3 );
+    }
+    while ( 0 );
+
+    return Status;
+}
+
+static GSM_BC92_Status_t GSM_BC92_OperationOperatorSelectionExecute( GSM_BC92_t BC92x )
+{
+    GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
+    do
+    {
+        GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
+        GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
+        GSM_BC92_Process_t * Process = &Instance->Process;
+        GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
+
+        const char command[] = "+COPS";
+        UTIL_StringFormatBufferAppend( Instance->Command.Value, 0, UTIL_SizeOfWithoutNull( Instance->Command.Value ), "%s=?", command );
+        Instance->Command.Type = GSM_BC92_CommandType_OperatorSelection;
+        if ( ( Status = GSM_BC92_Execute( BC92x ) ) != GSM_BC92_Status_Success )
+        {
+            break;
+        }
+
+        Operation->Type = GSM_BC92_OperationType_OperatorSelection;
+        Operation->Handler = GSM_BC92_OperationOperatorSelectionResolve;
+        Operation->Status = GSM_BC92_Status_Success;
+        Operation->Timeout = GSM_BC92_Context.Timestamp;
+        GSM_BC92_Delay( BC92x, 30 );
+    }
+    while ( 0 );
+
+    return Status;
+}
+
+static GSM_BC92_Status_t GSM_BC92_OperationOperatorSelectionResolve( GSM_BC92_t BC92x )
+{
+    GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+    TIM_Status_t TIM_Status = TIM_Status_Success;
+
+    do
+    {
+        GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
+        GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
+        GSM_BC92_Process_t * Process = &Instance->Process;
+        GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
+
+        if ( Operation->Type != GSM_BC92_OperationType_OperatorSelection )
+        {
+            GSM_Error( "%s Got %d Expected %d", __FUNCTION__, Operation->Type, GSM_BC92_OperationType_OperatorSelection );
+            Status = GSM_BC92_Status_Error;
+            break;
+        }
+
+        if ( ( TIM_Status = TIM_IsExpiredTimestamp( GSM_TIM, &Operation->Timeout ) ) == TIM_Status_Success )
+        {
+            Operation->Handler = NULL;
+            Operation->Status = GSM_BC92_Status_Timeout;
+        }
+        else
+        {
+            switch ( Instance->Response.Type )
+            {
+                case GSM_BC92_ResponseType_Unknown:
+                    // Solicited Response(s)
+                    if ( memcmp( Instance->Response.Value, "OK", UTIL_SizeOfWithoutNull( "OK" ) ) == 0 )
+                    {
+                        Instance->Response.Type = GSM_BC92_ResponseType_Ok;
+                        Operation->Handler = NULL;
+                        Operation->Status = GSM_BC92_Status_Success;
+                    }
+                    if ( memcmp( Instance->Response.Value, "ERROR", UTIL_SizeOfWithoutNull( "ERROR" ) ) == 0 )
+                    {
+                        Instance->Response.Type = GSM_BC92_ResponseType_Error;
+                        Operation->Handler = NULL;
+                        Operation->Status = GSM_BC92_Status_Error;
+                    }
+                    if ( memcmp( Instance->Response.Value, "AT+COPS", UTIL_SizeOfWithoutNull( "AT+COPS" ) ) == 0 )
+                    {
+                        Instance->Response.Type = GSM_BC92_ResponseType_Echo;
+                        Operation->Status = GSM_BC92_Status_Success;
+                    }
+                    // Unsolicited Response(s)
+                    break;
+
+                case GSM_BC92_ResponseType_None:
+                default:
+                    // No or Unsolicited Response(s)
+                    break;
+            }
+        }
     }
     while ( 0 );
 
@@ -3869,6 +4483,7 @@ static GSM_BC92_Status_t GSM_BC92_Socket_Read_Handler( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
     TIM_Status_t TIM_Status = TIM_Status_Success;
+    BUFFER_Status_t BUFFER_Status = BUFFER_Status_Success;
 
     do
     {
@@ -3919,13 +4534,21 @@ static GSM_BC92_Status_t GSM_BC92_Socket_Read_Handler( GSM_BC92_t BC92x )
                         Operation->Status = GSM_BC92_Status_Success;
 
                         int32_t read_length = 0;
-                        sscanf( Instance->Response.Value, "+QIRD: %ld", &read_length );
+                        sscanf( ( char * ) Instance->Response.Value, "+QIRD: %ld", &read_length );
                         for ( int32_t i = 0; i < read_length; ++i )
                         {
                             GSM_BC92_Read( BC92x );
                         }
 
                         GSM_Debug( "Received Data[%d]=%s", read_length, Instance->Response.Value + UTIL_StringLength( Instance->Response.Value ) - read_length );
+
+                        // TODO Does pulling buffer here is correct ?!
+                        if ( ( BUFFER_Status = BUFFER_PullMemoryFront( &Instance->Receive, NULL, read_length ) ) != BUFFER_Status_Success )
+                        {
+                            Status = GSM_BC92_Status_Error;
+                            break;
+                        }
+
                         // TODO Data Read Callback
                     }
                     // Unsolicited Response(s)
@@ -4326,7 +4949,7 @@ static GSM_BC92_Status_t GSM_BC92_Return_Current_Date_and_Time_Handler( GSM_BC92
                         Operation->Status = GSM_BC92_Status_Success;
 
                         GSM_BC92_Timestamp_t Timestamp;
-                        sscanf( Instance->Response.Value, "+CCLK: \"%d/%d/%d,%d:%d:%d\"", &Timestamp.Year, &Timestamp.Month, &Timestamp.Day, &Timestamp.Hour, &Timestamp.Minute, &Timestamp.Second );
+                        sscanf( ( char * ) Instance->Response.Value, "+CCLK: \"%lu/%lu/%lu,%lu:%lu:%lu\"", &Timestamp.Year, &Timestamp.Month, &Timestamp.Day, &Timestamp.Hour, &Timestamp.Minute, &Timestamp.Second );
                         Timestamp.Year += 2000;
 
                         if ( Instance->OnTime.Callback != NULL )
@@ -5309,9 +5932,9 @@ static GSM_BC92_Status_t GSM_BC92_Read( GSM_BC92_t BC92x )
                 Status = GSM_BC92_Status_Error;
                 break;
             }
-
-            Instance->Response.Value[ Instance->Receive.Length ] = 0; // NULL termination
         }
+
+        Instance->Response.Value[ Instance->Receive.Length ] = 0; // NULL termination
     }
     while ( 0 );
 
@@ -5452,7 +6075,7 @@ GSM_BC92_Status_t GSM_BC92_Initialize( GSM_BC92_t BC92x )
         Instance->Command.Type = GSM_BC92_CommandType_None;
         Instance->Response.Type = GSM_BC92_ResponseType_None;
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Initialize ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Initialize ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -5520,6 +6143,11 @@ GSM_BC92_Status_t GSM_BC92_Cycle( GSM_BC92_t BC92x )
         if ( Event )
         {
             GSM_Warning( "Not handled events %X: BC92x=%d", Event, BC92x );
+        }
+
+        if ( Operation->Handler == NULL && Process->Handler == NULL )
+        {
+            GSM_BC92_Signal_Quality_Report_Execute( BC92x );
         }
     }
     while ( 0 );
@@ -5672,12 +6300,12 @@ GSM_BC92_Status_t GSM_BC92_Power_On( GSM_BC92_t BC92x )
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
 
-        if ( ( Status = GSM_BC92_Power_On_Execute( BC92x ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_OperationPowerOnExecute( BC92x ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -5700,7 +6328,7 @@ GSM_BC92_Status_t GSM_BC92_Ping( GSM_BC92_t BC92x )
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -5728,7 +6356,7 @@ GSM_BC92_Status_t GSM_BC92_Display_Product_Identification_Information( GSM_BC92_
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -5756,7 +6384,7 @@ GSM_BC92_Status_t GSM_BC92_Set_Command_Echo_Mode( GSM_BC92_t BC92x, GSM_BC92_Arg
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -5784,7 +6412,7 @@ GSM_BC92_Status_t GSM_BC92_Store_Current_Parameters_To_User_Defined_Profile( GSM
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -5812,7 +6440,7 @@ GSM_BC92_Status_t GSM_BC92_Set_All_Parameters_To_Manufacturer_Defaults( GSM_BC92
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -5840,7 +6468,7 @@ GSM_BC92_Status_t GSM_BC92_Request_Manufacturer_Identification( GSM_BC92_t BC92x
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -5868,7 +6496,7 @@ GSM_BC92_Status_t GSM_BC92_Request_Model_Identification( GSM_BC92_t BC92x )
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -5896,7 +6524,7 @@ GSM_BC92_Status_t GSM_BC92_Request_Manufacturer_Revision( GSM_BC92_t BC92x )
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -5924,7 +6552,7 @@ GSM_BC92_Status_t GSM_BC92_Request_Product_Serial_Number( GSM_BC92_t BC92x, GSM_
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -5952,7 +6580,7 @@ GSM_BC92_Status_t GSM_BC92_Report_Mobile_Termination_Error( GSM_BC92_t BC92x, GS
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -5980,7 +6608,7 @@ GSM_BC92_Status_t GSM_BC92_Extended_Error_Report( GSM_BC92_t BC92x )
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -6008,7 +6636,7 @@ GSM_BC92_Status_t GSM_BC92_Set_TE_TA_Fixed_Local_Rate( GSM_BC92_t BC92x, GSM_BC9
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -6036,7 +6664,7 @@ GSM_BC92_Status_t GSM_BC92_Set_TE_TA_Control_Character_Framing( GSM_BC92_t BC92x
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -6064,7 +6692,7 @@ GSM_BC92_Status_t GSM_BC92_Set_TE_TA_Local_Data_Flow_Control( GSM_BC92_t BC92x, 
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -6092,7 +6720,7 @@ GSM_BC92_Status_t GSM_BC92_Enter_PIN( GSM_BC92_t BC92x, GSM_BC92_Argument_Enter_
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -6120,7 +6748,7 @@ GSM_BC92_Status_t GSM_BC92_Request_International_Mobile_Subscriber_Identity( GSM
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -6148,7 +6776,7 @@ GSM_BC92_Status_t GSM_BC92_USIM_Card_Identification( GSM_BC92_t BC92x )
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -6176,7 +6804,7 @@ GSM_BC92_Status_t GSM_BC92_Signal_Quality_Report( GSM_BC92_t BC92x )
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -6204,7 +6832,7 @@ GSM_BC92_Status_t GSM_BC92_GSM_Network_Registration_Status( GSM_BC92_t BC92x, GS
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -6232,7 +6860,7 @@ GSM_BC92_Status_t GSM_BC92_GPRS_Network_Registration_Status( GSM_BC92_t BC92x, G
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -6260,7 +6888,7 @@ GSM_BC92_Status_t GSM_BC92_PS_Attach_or_Detach( GSM_BC92_t BC92x, GSM_BC92_Argum
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -6288,7 +6916,7 @@ GSM_BC92_Status_t GSM_BC92_Set_Default_PSD_Connection_Settings( GSM_BC92_t BC92x
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -6316,7 +6944,7 @@ GSM_BC92_Status_t GSM_BC92_Define_A_PDP_Context( GSM_BC92_t BC92x, GSM_BC92_Argu
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -6348,7 +6976,7 @@ GSM_BC92_Status_t GSM_BC92_Show_PDP_Addresses( GSM_BC92_t BC92x, GSM_BC92_Argume
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -6381,13 +7009,13 @@ GSM_BC92_Status_t GSM_BC92_Socket_Open( GSM_BC92_t BC92x, GSM_BC92_Socket_Addres
         }
 
         // TODO Provide user input to the process
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Socket_Open ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_SocketOpen ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
 
-        Instance->Argument.Address = Address;
-        Instance->Argument.Port = Port;
+        Process->Context.Argument.Address = Address;
+        Process->Context.Argument.Port = Port;
     }
     while ( 0 );
 
@@ -6415,7 +7043,7 @@ GSM_BC92_Status_t GSM_BC92_Socket_Write( GSM_BC92_t BC92x, GSM_BC92_Data_t * Dat
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -6443,7 +7071,7 @@ GSM_BC92_Status_t GSM_BC92_Socket_Read( GSM_BC92_t BC92x, GSM_BC92_Data_t * Data
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -6471,7 +7099,7 @@ GSM_BC92_Status_t GSM_BC92_Set_UE_Functionality( GSM_BC92_t BC92x, GSM_BC92_Argu
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -6499,7 +7127,7 @@ GSM_BC92_Status_t GSM_BC92_Reset_The_Module( GSM_BC92_t BC92x, GSM_BC92_Argument
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -6527,7 +7155,7 @@ GSM_BC92_Status_t GSM_BC92_Power_Off_The_Module( GSM_BC92_t BC92x, GSM_BC92_Argu
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -6555,7 +7183,7 @@ GSM_BC92_Status_t GSM_BC92_Return_Current_Date_and_Time( GSM_BC92_t BC92x )
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -6583,7 +7211,7 @@ GSM_BC92_Status_t GSM_BC92_Query_Power_Supply_Voltage( GSM_BC92_t BC92x )
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -6611,7 +7239,7 @@ GSM_BC92_Status_t GSM_BC92_Select_SMS_Message_Format( GSM_BC92_t BC92x, GSM_BC92
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
@@ -6639,7 +7267,7 @@ GSM_BC92_Status_t GSM_BC92_Send_SMS_Message( GSM_BC92_t BC92x, GSM_BC92_Argument
             break;
         }
 
-        if ( ( Status = GSM_BC92_Process_Set( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_Command ) ) != GSM_BC92_Status_Success )
         {
             break;
         }
