@@ -389,6 +389,7 @@ typedef enum GSM_BC92_ProcessType
     GSM_BC92_ProcessType_Initialize,
     GSM_BC92_ProcessType_SocketOpen,
     GSM_BC92_ProcessType_SocketWrite,
+    GSM_BC92_ProcessType_DeInitialize,
 } GSM_BC92_ProcessType_t;
 
 typedef GSM_BC92_Status_t ( *GSM_BC92_ProcessHandler_t )( GSM_BC92_t BC92x );
@@ -472,6 +473,7 @@ static GSM_BC92_Status_t GSM_BC92_SetProcess( GSM_BC92_t BC92x, GSM_BC92_Process
 static GSM_BC92_Status_t GSM_BC92_ProcessCommand( GSM_BC92_t BC92x );
 static GSM_BC92_Status_t GSM_BC92_ProcessInitialize( GSM_BC92_t BC92x );
 static GSM_BC92_Status_t GSM_BC92_ProcessSocketOpen( GSM_BC92_t BC92x );
+static GSM_BC92_Status_t GSM_BC92_ProcessDeInitialize( GSM_BC92_t BC92x );
 
 static GSM_BC92_Status_t GSM_BC92_OperationPowerOffExecute( GSM_BC92_t BC92x );
 static GSM_BC92_Status_t GSM_BC92_OperationPowerOffResolve( GSM_BC92_t BC92x );
@@ -663,6 +665,10 @@ static GSM_BC92_Status_t GSM_BC92_SetProcess( GSM_BC92_t BC92x, GSM_BC92_Process
 
             case GSM_BC92_ProcessType_SocketOpen:
                 Process->Handler = GSM_BC92_ProcessSocketOpen;
+                break;
+
+            case GSM_BC92_ProcessType_DeInitialize:
+                Process->Handler = GSM_BC92_ProcessDeInitialize;
                 break;
 
             default:
@@ -931,9 +937,6 @@ static GSM_BC92_Status_t GSM_BC92_ProcessInitialize( GSM_BC92_t BC92x )
                 //        Operation->Status = GSM_BC92_PS_Attach_or_Detach_Execute( BC92x, GSM_BC92_Argument_PacketSwitched_Attach );
                 //        break;
                 //      case GSM_BC92_OperationType_PS_Attach_Or_Detach:
-                Operation->Type = GSM_BC92_OperationType_None;
-                break;
-
             case GSM_BC92_OperationType_None:
             default:
                 if ( Instance->OnComplete.Callback != NULL )
@@ -991,9 +994,59 @@ static GSM_BC92_Status_t GSM_BC92_ProcessSocketOpen( GSM_BC92_t BC92x )
                 break;
 
             case GSM_BC92_OperationType_Open_A_Socket:
-                Operation->Type = GSM_BC92_OperationType_None;
+            case GSM_BC92_OperationType_None:
+            default:
+                if ( Instance->OnComplete.Callback != NULL )
+                {
+                    Instance->OnComplete.Callback( BC92x, Process->Status, Instance->OnComplete.Context );
+                }
+                Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_None );
+                break;
+        }
+    }
+    while ( 0 );
+
+    return Status;
+}
+
+static GSM_BC92_Status_t GSM_BC92_ProcessDeInitialize( GSM_BC92_t BC92x )
+{
+    GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
+    do
+    {
+        GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
+        GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
+        GSM_BC92_Process_t * Process = &Instance->Process;
+        GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
+
+        if ( Process->Type != GSM_BC92_ProcessType_DeInitialize )
+        {
+            GSM_Error( "%s Got %d Expected %d", __FUNCTION__, Process->Type, GSM_BC92_ProcessType_DeInitialize );
+            Status = GSM_BC92_Status_Error;
+            break;
+        }
+
+        if ( Operation->Handler != NULL )
+        {
+            // Operation In-progress
+            break;
+        }
+
+        if ( Operation->Status != GSM_BC92_Status_Success )
+        {
+            Process->Status = Operation->Status;
+            Operation->Type = GSM_BC92_OperationType_None;
+        }
+
+        switch ( Operation->Type )
+        {
+            case GSM_BC92_OperationType_Pending:
+                Operation->Status = GSM_BC92_OperationPowerOffExecute( BC92x );
                 break;
 
+            case GSM_BC92_OperationType_PowerOff:
             case GSM_BC92_OperationType_None:
             default:
                 if ( Instance->OnComplete.Callback != NULL )
@@ -6144,11 +6197,6 @@ GSM_BC92_Status_t GSM_BC92_Cycle( GSM_BC92_t BC92x )
         {
             GSM_Warning( "Not handled events %X: BC92x=%d", Event, BC92x );
         }
-
-        if ( Operation->Handler == NULL && Process->Handler == NULL )
-        {
-            GSM_BC92_Signal_Quality_Report_Execute( BC92x );
-        }
     }
     while ( 0 );
 
@@ -6163,7 +6211,10 @@ GSM_BC92_Status_t GSM_BC92_DeInitialize( GSM_BC92_t BC92x )
     {
         GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
 
-        Status = GSM_BC92_Status_NotSupported;
+        if ( ( Status = GSM_BC92_SetProcess( BC92x, GSM_BC92_ProcessType_DeInitialize ) ) != GSM_BC92_Status_Success )
+        {
+            break;
+        }
     }
     while ( 0 );
 
