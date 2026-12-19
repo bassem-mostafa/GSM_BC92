@@ -61,6 +61,8 @@
 // #### Private Macro(s) #######################################################
 // #############################################################################
 
+#define GSM_BC92_TE_B                 1
+
 #define GSM_BC92_TRANSMIT_BUFFER_SIZE ( 1024 ) // In bytes
 #define GSM_BC92_RECEIVE_BUFFER_SIZE  ( 1024 ) // In bytes
 
@@ -291,6 +293,7 @@ typedef enum GSM_BC92_OperationType
     // Basic Operation(s)
     GSM_BC92_OperationType_PowerOff,
     GSM_BC92_OperationType_PowerOn,
+    GSM_BC92_OperationType_PowerOnWait,
     GSM_BC92_OperationType_ResetEnable,
     GSM_BC92_OperationType_ResetDisable,
     GSM_BC92_OperationType_PowerKeyEnable,
@@ -480,6 +483,9 @@ static GSM_BC92_Status_t GSM_BC92_OperationPowerOffResolve( GSM_BC92_t BC92x );
 
 static GSM_BC92_Status_t GSM_BC92_OperationPowerOnExecute( GSM_BC92_t BC92x );
 static GSM_BC92_Status_t GSM_BC92_OperationPowerOnResolve( GSM_BC92_t BC92x );
+
+static GSM_BC92_Status_t GSM_BC92_OperationPowerOnWaitExecute( GSM_BC92_t BC92x );
+static GSM_BC92_Status_t GSM_BC92_OperationPowerOnWaitResolve( GSM_BC92_t BC92x );
 
 static GSM_BC92_Status_t GSM_BC92_OperationResetEnableExecute( GSM_BC92_t BC92x );
 static GSM_BC92_Status_t GSM_BC92_OperationResetEnableResolve( GSM_BC92_t BC92x );
@@ -803,6 +809,10 @@ static GSM_BC92_Status_t GSM_BC92_ProcessInitialize( GSM_BC92_t BC92x )
                 break;
 
             case GSM_BC92_OperationType_PowerOn:
+                Operation->Status = GSM_BC92_OperationPowerOnWaitExecute( BC92x );
+                break;
+
+            case GSM_BC92_OperationType_PowerOnWait:
                 Operation->Status = GSM_BC92_OperationResetDisableExecute( BC92x );
                 break;
 
@@ -990,6 +1000,10 @@ static GSM_BC92_Status_t GSM_BC92_ProcessSocketOpen( GSM_BC92_t BC92x )
                 break;
 
             case GSM_BC92_OperationType_PDP_Context_Activation_Or_Deactivation:
+                Operation->Status = GSM_BC92_Signal_Quality_Report_Execute( BC92x );
+                break;
+
+            case GSM_BC92_OperationType_Signal_Quality_Report:
                 Operation->Status = GSM_BC92_Socket_Open_Execute( BC92x, Process->Context.Argument.Address, Process->Context.Argument.Port );
                 break;
 
@@ -1261,6 +1275,77 @@ static GSM_BC92_Status_t GSM_BC92_OperationPowerOnResolve( GSM_BC92_t BC92x )
     return Status;
 }
 
+static GSM_BC92_Status_t GSM_BC92_OperationPowerOnWaitExecute( GSM_BC92_t BC92x )
+{
+    GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+
+    do
+    {
+        GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
+        GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
+        GSM_BC92_Process_t * Process = &Instance->Process;
+        GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
+
+        // @note nothing to be executed, just waiting a bit after power on
+
+        Operation->Type = GSM_BC92_OperationType_PowerOnWait;
+        Operation->Handler = GSM_BC92_OperationPowerOnWaitResolve;
+        Operation->Status = GSM_BC92_Status_Success;
+        Operation->Timeout = GSM_BC92_Context.Timestamp;
+        GSM_BC92_Delay( BC92x, 1 );
+    }
+    while ( 0 );
+
+    return Status;
+}
+
+static GSM_BC92_Status_t GSM_BC92_OperationPowerOnWaitResolve( GSM_BC92_t BC92x )
+{
+    GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
+    TIM_Status_t TIM_Status = TIM_Status_Success;
+
+    do
+    {
+        GSM_Trace( "%s( BC92x=%d )", __FUNCTION__, BC92x );
+
+        GSM_BC92_Instance_t * Instance = &GSM_BC92_Context.Instance[ BC92x ];
+        GSM_BC92_Process_t * Process = &Instance->Process;
+        GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
+
+        if ( Operation->Type != GSM_BC92_OperationType_PowerOnWait )
+        {
+            GSM_Error( "%s Got %d Expected %d", __FUNCTION__, Operation->Type, GSM_BC92_OperationType_PowerOnWait );
+            Status = GSM_BC92_Status_Error;
+            break;
+        }
+
+        if ( ( TIM_Status = TIM_IsExpiredTimestamp( GSM_TIM, &Operation->Timeout ) ) == TIM_Status_Success )
+        {
+            Operation->Handler = NULL;
+            Operation->Status = GSM_BC92_Status_Success; // Considered as `GSM_BC92_Status_Success` not as `GSM_BC92_Status_Timeout` intentionally as this operation is GPIO operation
+        }
+        else
+        {
+            switch ( Instance->Response.Type )
+            {
+                case GSM_BC92_ResponseType_Unknown:
+                    // Solicited Response(s)
+                    // Unsolicited Response(s)
+                    break;
+
+                case GSM_BC92_ResponseType_None:
+                default:
+                    // No or Unsolicited Response(s)
+                    break;
+            }
+        }
+    }
+    while ( 0 );
+
+    return Status;
+}
+
 static GSM_BC92_Status_t GSM_BC92_OperationResetEnableExecute( GSM_BC92_t BC92x )
 {
     GSM_BC92_Status_t Status = GSM_BC92_Status_Success;
@@ -1273,7 +1358,7 @@ static GSM_BC92_Status_t GSM_BC92_OperationResetEnableExecute( GSM_BC92_t BC92x 
         GSM_BC92_Process_t * Process = &Instance->Process;
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        if ( GPIO_Write( Instance->Reset, GPIO_Value_Low ) != GPIO_Status_Success )
+        if ( GPIO_Write( Instance->Reset, GSM_BC92_TE_B ? GPIO_Value_High : GPIO_Value_Low ) != GPIO_Status_Success )
         {
             Status = GSM_BC92_Status_Error;
             break;
@@ -1348,7 +1433,7 @@ static GSM_BC92_Status_t GSM_BC92_OperationResetDisableExecute( GSM_BC92_t BC92x
         GSM_BC92_Process_t * Process = &Instance->Process;
         GSM_BC92_Operation_t * Operation = &Process->Context.Operation;
 
-        if ( GPIO_Write( Instance->Reset, GPIO_Value_High ) != GPIO_Status_Success )
+        if ( GPIO_Write( Instance->Reset, GSM_BC92_TE_B ? GPIO_Value_Low : GPIO_Value_High ) != GPIO_Status_Success )
         {
             Status = GSM_BC92_Status_Error;
             break;
@@ -3562,6 +3647,14 @@ static GSM_BC92_Status_t GSM_BC92_Signal_Quality_Report_Handler( GSM_BC92_t BC92
                     {
                         Instance->Response.Type = GSM_BC92_ResponseType_Signal_Quality_Report;
                         Operation->Status = GSM_BC92_Status_Success;
+
+                        int rssi;
+                        sscanf( ( char * ) Instance->Response.Value, "+CSQ: %d", &rssi );
+
+                        if ( Instance->OnRSSI.Callback != NULL )
+                        {
+                            Instance->OnRSSI.Callback( BC92x, rssi, Instance->OnRSSI.Context );
+                        }
                     }
                     // Unsolicited Response(s)
                     break;
